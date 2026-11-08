@@ -1147,6 +1147,30 @@ function ChatPage() {
                 limit: questionUsage.limit,
               })}
             </p>
+            {questionUsage.storageLimitBytes && questionUsage.storageLimitBytes > 0 ? (
+              <>
+                <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
+                  {t("storage")} {(questionUsage.storageUsedBytes / (1024 * 1024)).toFixed(1)}MB/
+                  {(questionUsage.storageLimitBytes / (1024 * 1024)).toFixed(1)}MB
+                </p>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded bg-[#0D3127]">
+                  <div
+                    className="h-full rounded bg-[#00E699]"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.max(
+                          0,
+                          (questionUsage.storageUsedBytes /
+                            Math.max(1, questionUsage.storageLimitBytes)) *
+                            100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </>
+            ) : null}
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded bg-[#0D3127]">
               <div
                 className="h-full rounded bg-[#00E699]"

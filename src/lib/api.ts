@@ -158,6 +158,10 @@ export type QuestionUsageSnapshot = {
   used: number;
   limit: number;
   remaining: number;
+  /** Storage used (bytes), when reported by `/api/documents/storage`. */
+  storageUsedBytes?: number;
+  /** Storage limit (bytes), when reported by `/api/documents/storage`. */
+  storageLimitBytes?: number;
 };
 
 export async function fetchQuestionUsageSnapshot({
@@ -190,6 +194,8 @@ export async function fetchQuestionUsageSnapshot({
         0,
         Number(data.remaining_questions) || Math.max(0, limit - (Number.isFinite(used) ? used : 0)),
       ),
+      storageUsedBytes: toFiniteNumber(data.storage_used_bytes, 0),
+      storageLimitBytes: toFiniteNumber(data.storage_limit_bytes, DEFAULT_TRIAL_STORAGE_LIMIT_BYTES),
     };
   } catch {
     return null;
