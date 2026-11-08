@@ -5,7 +5,7 @@ export { clearWorkspaceClientState } from "./chatSessionStorage";
 import type { AppLocale } from "./locale";
 import { resolveAppLocale } from "./locale";
 
-const PRODUCTION_API_URL = "https://priva-ai-api.onrender.com";
+const PRODUCTION_API_URL = "https://priva-ai-platform.onrender.com";
 
 function normalizeApiBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
@@ -15,10 +15,14 @@ function getConfiguredApiBaseUrl(): string {
   return normalizeApiBaseUrl(import.meta.env.VITE_API_URL || PRODUCTION_API_URL);
 }
 
-/** Use same-origin `/api` in all environments so Vercel's rewrite proxy (and the
- *  Vite dev proxy) forward requests to the backend, preserving HttpOnly cookies. */
+/**
+ * Resolve the API base URL from VITE_API_URL, falling back to the Render
+ * production backend when the env var is not set. Requests must target the
+ * Render backend directly (not same-origin /api) because the frontend is
+ * hosted on Vercel and has no rewrite proxy to Render.
+ */
 export function getApiBaseUrl(): string {
-  return "";
+  return getConfiguredApiBaseUrl();
 }
 
 export function buildApiUrl(path: string): string {
