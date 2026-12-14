@@ -622,9 +622,25 @@ function writeSessionMeta(
 }
 
 function clearTokenKeys(): void {
+  // Clear all known token storage keys so getBearerAccessToken() returns null
   localStorage.removeItem(AUTH_STORAGE_KEYS.token);
   localStorage.removeItem(AUTH_STORAGE_KEYS.preAuthToken);
   localStorage.removeItem(AUTH_STORAGE_KEYS.accessToken);
+  // Also clear legacy and alternate key names that getBearerAccessToken() checks
+  localStorage.removeItem("access_token");
+  localStorage.removeItem("accessToken");
+  localStorage.removeItem("priva_access_token");
+  localStorage.removeItem("priva_token");
+  localStorage.removeItem("token");
+  localStorage.removeItem("bearer");
+  localStorage.removeItem("bearer_token");
+  localStorage.removeItem("bearerToken");
+  localStorage.removeItem("priva_company_token");
+  localStorage.removeItem("company_token");
+  localStorage.removeItem("companyToken");
+  localStorage.removeItem("workspace_token");
+  localStorage.removeItem("workspaceToken");
+  localStorage.removeItem("priva_workspace_token");
 }
 
 /**
@@ -860,19 +876,28 @@ export function handleUnauthorizedChatResponse(
         ? requestUrl.href
         : requestUrl.url;
 
-  if (!url.includes("/api/chat")) {
-    return false;
+  // Check if the URL is a chat endpoint
+  const isChatUrl = url.includes("/api/chat");
+
+  if (isChatUrl) {
+    // Original chat-specific logic
+    // If the user still has a valid-looking access token, do NOT clear the session.
+    // A 401 here likely means the backend requires an upgraded token (FaceID/passkey).
+    if (getBearerAccessToken()) {
+      return false;
+    }
   }
 
-  // If the user still has a valid-looking access token, do NOT clear the session.
-  // A 401 here likely means the backend requires an upgraded token (FaceID/passkey).
-  if (getBearerAccessToken()) {
-    return false;
-  }
-
+  // For ALL 401 responses (including non-chat endpoints), clear the auth session
+  // so that stale tokens don't persist and cause repeated 401s on reload.
   clearAuthSession();
-  if (typeof window !== "undefined" && window.location.pathname !== "/") {
-    window.location.assign("/");
+
+  // Only redirect to login for non-chat endpoints or when there's no valid token.
+  // For chat endpoints with a valid token, we already returned false above.
+  if (!isChatUrl || !getBearerAccessToken()) {
+    if (typeof window !== "undefined" && window.location.pathname !== "/") {
+      window.location.assign("/");
+    }
   }
   return true;
 }
