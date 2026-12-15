@@ -110,7 +110,7 @@ function ChatPage() {
   const navigate = useNavigate();
   const { accessToken: contextAccessToken, clearAuth, refreshFromStorage } = useAuth();
   const [activeTab, setActiveTab] = useState<Tab>("chat");
-  const [messages, setMessages] = useState<ChatMessage[]>([DEFAULT_WELCOME_MESSAGE]);
+  const [messages, setMessages] = useState<ChatMessage[]>([DEFAULT_WELCOME_MESSAGE] as ChatMessage[]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
@@ -250,7 +250,7 @@ function ChatPage() {
     setFolders([]);
     setCurrentFolderId(null);
     setDocsError("");
-    setMessages([DEFAULT_WELCOME_MESSAGE]);
+    setMessages([DEFAULT_WELCOME_MESSAGE] as ChatMessage[]);
 
     const controller = new AbortController();
 
@@ -292,7 +292,7 @@ function ChatPage() {
       }
 
       if (!controller.signal.aborted) {
-        setMessages(loadChatMessagesForScope(scopeKey));
+        setMessages(loadChatMessagesForScope(scopeKey) as ChatMessage[]);
       }
     })();
 
@@ -1009,7 +1009,7 @@ function ChatPage() {
     if (chatScopeKeyRef.current) {
       saveChatMessagesForScope(chatScopeKeyRef.current, [DEFAULT_WELCOME_MESSAGE]);
     }
-    setMessages([DEFAULT_WELCOME_MESSAGE]);
+    setMessages([DEFAULT_WELCOME_MESSAGE] as ChatMessage[]);
   };
 
   const handleLogout = () => {
@@ -1017,7 +1017,7 @@ function ChatPage() {
     clearWorkspaceClientState();
     chatScopeKeyRef.current = null;
     setAuth(null);
-    setMessages([DEFAULT_WELCOME_MESSAGE]);
+    setMessages([DEFAULT_WELCOME_MESSAGE] as ChatMessage[]);
     setDocs([]);
     setFolders([]);
     setCurrentFolderId(null);
@@ -1150,7 +1150,8 @@ function ChatPage() {
             {questionUsage.storageLimitBytes && questionUsage.storageLimitBytes > 0 ? (
               <>
                 <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
-                  {t("storage")} {(questionUsage.storageUsedBytes / (1024 * 1024)).toFixed(1)}MB/
+                  {t("storage")} {((questionUsage.storageUsedBytes ?? 0) / (1024 * 1024)).toFixed(1)}MB/
+                  {t("storage")} {((questionUsage.storageUsedBytes ?? 0) / (1024 * 1024)).toFixed(1)}MB/
                   {(questionUsage.storageLimitBytes / (1024 * 1024)).toFixed(1)}MB
                 </p>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded bg-[#0D3127]">
@@ -1161,7 +1162,7 @@ function ChatPage() {
                         100,
                         Math.max(
                           0,
-                          (questionUsage.storageUsedBytes /
+                          ((questionUsage.storageUsedBytes ?? 0) /
                             Math.max(1, questionUsage.storageLimitBytes)) *
                             100,
                         ),

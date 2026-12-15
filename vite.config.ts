@@ -9,11 +9,22 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 const PRODUCTION_API_TARGET = "https://priva-ai-platform.onrender.com";
 
 export default defineConfig({
-  base: "./",
   cloudflare: false,
   vite: {
     build: {
       sourcemap: true,
+    },
+    server: {
+      proxy: {
+        "/api": {
+          target: PRODUCTION_API_TARGET,
+          changeOrigin: true,
+          secure: false,
+        },
+      },
+    },
+    preview: {
+      allowedHosts: true,
     },
   },
   tanstackStart: {
@@ -26,17 +37,5 @@ export default defineConfig({
         outputPath: "/index",
       },
     },
-  },
-  server: {
-    proxy: {
-      "/api": {
-        target: PRODUCTION_API_TARGET,
-        changeOrigin: true,
-        secure: false,
-      },
-    },
-  },
-  preview: {
-    allowedHosts: true,
   },
 });

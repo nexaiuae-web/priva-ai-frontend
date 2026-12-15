@@ -378,11 +378,11 @@ export async function uploadDocumentInBackground(
   });
 
   const raw = await res.text();
-  let body: BackgroundUploadAccepted & { error?: string; message?: string } = {};
+  let body: BackgroundUploadAccepted & { error?: string; message?: string } = {} as BackgroundUploadAccepted & { error?: string; message?: string };
   try {
     body = raw ? JSON.parse(raw) : {};
   } catch {
-    body = { message: raw };
+    body = { message: raw } as BackgroundUploadAccepted & { error?: string; message?: string };
   }
 
   if (!res.ok) {

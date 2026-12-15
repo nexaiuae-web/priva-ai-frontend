@@ -141,7 +141,8 @@ export function resolveUploadErrorMessage(err: unknown, locale?: AppLocale): str
     locale === "ar" ? "فشل الرفع. يرجى المحاولة مرة أخرى." : "Upload failed. Please try again.";
 
   if (!(err instanceof Error)) return uploadFailedMessage;
-  if (isStorageLimitErrorCode(err.code)) {
+  const errCode = (err as Error & { code?: string }).code;
+  if (errCode !== undefined && isStorageLimitErrorCode(errCode)) {
     if (err.message.trim() === STORAGE_QUOTA_EXCEEDED_AR && locale === "en") {
       return STORAGE_QUOTA_EXCEEDED_EN;
     }
@@ -1021,7 +1022,7 @@ function cloneRequestBody(body: BodyInit | null | undefined): BodyInit | null | 
 
   if (ArrayBuffer.isView(body)) {
     const view = body as ArrayBufferView;
-    return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+    return (view.buffer as unknown as ArrayBuffer).slice(view.byteOffset, view.byteOffset + view.byteLength);
   }
 
   return body;
@@ -1360,7 +1361,7 @@ function mapDocumentRecords(items: unknown[]): DocumentRecord[] {
               : null,
       };
     })
-    .filter((doc): doc is DocumentRecord => doc !== null);
+    .filter(doc => doc !== null) as DocumentRecord[];
 }
 
 export function formatDocumentDate(iso: string): string {
