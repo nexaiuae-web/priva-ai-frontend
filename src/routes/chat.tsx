@@ -1151,7 +1151,6 @@ function ChatPage() {
               <>
                 <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
                   {t("storage")} {((questionUsage.storageUsedBytes ?? 0) / (1024 * 1024)).toFixed(1)}MB/
-                  {t("storage")} {((questionUsage.storageUsedBytes ?? 0) / (1024 * 1024)).toFixed(1)}MB/
                   {(questionUsage.storageLimitBytes / (1024 * 1024)).toFixed(1)}MB
                 </p>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded bg-[#0D3127]">
