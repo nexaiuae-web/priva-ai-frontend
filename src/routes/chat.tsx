@@ -145,7 +145,10 @@ function ChatPage() {
   } | null>(null);
   const [questionUsage, setQuestionUsage] = useState<QuestionUsageSnapshot | null>(null);
   const [trialQuota, setTrialQuota] = useState<TrialQuotaPayload | null>(null);
-  const [isAdminMode, setIsAdminMode] = useState(false);
+  const [isAdminMode, setIsAdminMode] = useState(() => {
+  const storedToken = localStorage.getItem("priva_admin_token");
+  return storedToken ? true : false;
+});
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [adminUsername, setAdminUsername] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
