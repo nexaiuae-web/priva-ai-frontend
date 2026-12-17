@@ -1048,6 +1048,10 @@ function ChatPage() {
       });
       if (result.ok && result.admin) {
         setIsAdminMode(true);
+        // Store the admin token in localStorage for API auth
+        if (result.token) {
+          localStorage.setItem("priva_admin_token", result.token);
+        }
         setAdminModalOpen(false);
         setAdminUsername("");
         setAdminPassword("");
@@ -1070,6 +1074,8 @@ function ChatPage() {
     setAdminUsername("");
     setAdminPassword("");
     setAdminError("");
+    // Clear the admin token from localStorage
+    localStorage.removeItem("priva_admin_token");
   };
 
   const handleNavTab = (tab: Tab) => {
