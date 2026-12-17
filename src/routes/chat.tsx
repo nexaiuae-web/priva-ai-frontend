@@ -13,6 +13,7 @@ import {
   LogOut,
   Send,
   Upload,
+  User,
   X,
 } from "lucide-react";
 import { useKnowledgeBaseDragDrop } from "../hooks/useKnowledgeBaseDragDrop";
@@ -58,8 +59,10 @@ import {
   QUESTION_QUOTA_EXCEEDED_MESSAGE,
   TRIAL_LIMIT_MESSAGE,
   wouldExceedStorageQuota,
+  fetchAdminVerify,
   type QuestionUsageSnapshot,
   type TrialQuotaPayload,
+  type AdminVerifyPayload,
 } from "../lib/api";
 import {
   getWorkspaceUserIdFromToken,
@@ -142,6 +145,12 @@ function ChatPage() {
   } | null>(null);
   const [questionUsage, setQuestionUsage] = useState<QuestionUsageSnapshot | null>(null);
   const [trialQuota, setTrialQuota] = useState<TrialQuotaPayload | null>(null);
+  const [isAdminMode, setIsAdminMode] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [adminUsername, setAdminUsername] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const safeDocs = Array.isArray(docs) ? docs : [];
@@ -600,7 +609,7 @@ function ChatPage() {
   const handleSend = async () => {
     if (!input.trim() || isLoading) return;
 
-    if (planMode === "free_trial") {
+    if (planMode === "free_trial" && !isAdminMode) {
       const remaining = trialQuota
         ? Math.max(
             0,
@@ -1029,6 +1038,40 @@ function ChatPage() {
     navigate({ to: "/" });
   };
 
+  const handleAdminVerify = async () => {
+    setAdminLoading(true);
+    setAdminError("");
+    try {
+      const result = await fetchAdminVerify({
+        username: adminUsername.trim(),
+        password: adminPassword,
+      });
+      if (result.ok && result.admin) {
+        setIsAdminMode(true);
+        setAdminModalOpen(false);
+        setAdminUsername("");
+        setAdminPassword("");
+        setAdminError("");
+      } else {
+        setAdminError(result.message || "Admin verification failed.");
+      }
+    } catch (err) {
+      setAdminError(
+        err instanceof Error ? err.message : "Admin verification failed."
+      );
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
+  const handleCancelAdmin = () => {
+    setIsAdminMode(false);
+    setAdminModalOpen(false);
+    setAdminUsername("");
+    setAdminPassword("");
+    setAdminError("");
+  };
+
   const handleNavTab = (tab: Tab) => {
     setActiveTab(tab);
     setMobileNavOpen(false);
@@ -1320,6 +1363,21 @@ function ChatPage() {
                   <span className="hidden sm:inline">{t("resetDiscussion")}</span>
                   <span className="sm:hidden">{t("reset")}</span>
                 </button>
+                {planMode === "free_trial" && (
+                  <button
+                    type="button"
+                    onClick={() => setAdminModalOpen(true)}
+                    className={`flex min-h-[40px] items-center gap-2 rounded-lg bg-[#041C15]/60 px-3 py-2 text-xs font-medium text-[#A3B8B0] transition-all hover:bg-[#00E699]/10 hover:text-[#00E699] ${isAdminMode ? "bg-[#00E699]/20 text-[#00E699]" : ""}`}
+                  >
+                    <User size={14} />
+                    <span className="hidden sm:inline">
+                      {isAdminMode ? t("adminModeActive") : t("areYouAdmin")}
+                    </span>
+                    <span className="sm:hidden">
+                      {isAdminMode ? t("adminModeActive") : t("admin")}
+                    </span>
+                  </button>
+                )}
               </div>
 
               {/* Messages feed — only this region scrolls vertically */}
@@ -1691,6 +1749,117 @@ function ChatPage() {
                 onClose={() => setFolderModalOpen(false)}
                 onCreate={handleCreateFolder}
               />
+              {planMode === "free_trial" && (
+                <div
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+                  role="presentation"
+                  onClick={() => setAdminModalOpen(false)}
+                >
+                  <div
+                    className="w-full max-w-md rounded-2xl border border-[#00E699]/20 p-6 shadow-xl"
+                    style={{ background: "rgba(4, 28, 21, 0.95)" }}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="admin-modal-title"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="mb-4 flex items-center justify-between">
+                      <h3
+                        id="admin-modal-title"
+                        className="flex items-center gap-2 text-base font-semibold text-white"
+                      >
+                        <User size={18} className="text-[#00E699]" />
+                        {t("adminVerifyTitle")}
+                      </h3>
+                      <button
+                        type="button"
+                        className="rounded-lg p-1 text-[#A3B8B0] hover:bg-[#054232]/50 hover:text-white"
+                        onClick={handleCancelAdmin}
+                        disabled={adminLoading}
+                        aria-label={t("close")}
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                    <form onSubmit={(e) => { e.preventDefault(); handleAdminVerify(); }}>
+                      <label
+                        className="mb-1 block text-xs font-medium text-[#A3B8B0]"
+                        htmlFor="adminUsername"
+                      >
+                        {t("adminUsername")}
+                      </label>
+                      <input
+                        id="adminUsername"
+                        type="text"
+                        value={adminUsername}
+                        onChange={(e) => {
+                          setAdminUsername(e.target.value);
+                          setAdminError("");
+                        }}
+                        placeholder={t("adminUsernamePlaceholder")}
+                        className="w-full rounded-xl border border-[#00E699]/20 bg-[#041C15]/50 px-4 py-3 text-sm text-white outline-none focus:border-[#00E699]/50"
+                        autoFocus
+                        disabled={adminLoading}
+                      />
+                      <label
+                        className="mt-3 mb-1 block text-xs font-medium text-[#A3B8B0]"
+                        htmlFor="adminPassword"
+                      >
+                        {t("adminPassword")}
+                      </label>
+                      <input
+                        id="adminPassword"
+                        type="password"
+                        value={adminPassword}
+                        onChange={(e) => {
+                          setAdminPassword(e.target.value);
+                          setAdminError("");
+                        }}
+                        placeholder={t("adminPasswordPlaceholder")}
+                        className="w-full rounded-xl border border-[#00E699]/20 bg-[#041C15]/50 px-4 py-3 text-sm text-white outline-none focus:border-[#00E699]/50"
+                        disabled={adminLoading}
+                      />
+                      {adminError ? (
+                        <p className="mt-2 text-sm text-red-300" role="alert">
+                          {adminError}
+                        </p>
+                      ) : null}
+                      <div className="mt-6 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          className="rounded-lg px-4 py-2 text-xs font-semibold uppercase text-[#A3B8B0] hover:text-white"
+                          onClick={handleCancelAdmin}
+                          disabled={adminLoading}
+                        >
+                          {t("cancel")}
+                        </button>
+                        <button
+                          type="submit"
+                          className="rounded-lg px-4 py-2 text-xs font-bold uppercase tracking-wider text-white disabled:opacity-50"
+                          style={{ background: "#054232" }}
+                          disabled={adminLoading}
+                        >
+                          {adminLoading ? t("verifying") : t("verify")}
+                        </button>
+                      </div>
+                    </form>
+                    {isAdminMode && (
+                      <div className="mt-4 p-3 rounded-lg border border-[#00E699]/20 bg-[#00E699]/10">
+                        <p className="text-xs text-[#00E699] font-medium">
+                          {t("adminModeActiveMsg")}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleCancelAdmin}
+                          className="mt-2 text-xs text-[#A3B8B0] underline underline-offset-4 hover:text-white"
+                        >
+                          {t("disableAdminMode")}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </main>

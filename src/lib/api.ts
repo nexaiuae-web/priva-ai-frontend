@@ -423,6 +423,43 @@ export async function fetchTrialQuota(token: string): Promise<TrialQuotaPayload>
   };
 }
 
+export interface AdminVerifyPayload {
+  ok: boolean;
+  admin: boolean;
+  message?: string;
+  token?: string;
+  expires_at?: string | null;
+}
+
+/**
+ * Verify administrator credentials against the backend.
+ * POST /api/admin/verify with { username, password }.
+ * Returns { ok, admin, message?, token?, expires_at? }.
+ * No credentials are stored client-side; the result is held in React state only.
+ */
+export async function fetchAdminVerify({
+  username,
+  password,
+}: {
+  username: string;
+  password: string;
+}): Promise<AdminVerifyPayload> {
+  const headers = await buildClientHeaders({
+    token: null,
+    contentType: "application/json",
+  });
+  const res = await fetchWithRetry(buildApiUrl("/api/admin/verify"), {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ username, password }),
+  });
+  const body = (await res.json().catch(() => ({}))) as AdminVerifyPayload;
+  if (!res.ok) {
+    throw new Error(body.message || `Admin verification failed (${res.status})`);
+  }
+  return body;
+}
+
 export const AUTH_STORAGE_KEYS = {
   /** @deprecated Prefer accessToken / preAuthToken; kept in sync for legacy readers. */
   token: "priva_token",

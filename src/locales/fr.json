@@ -105,6 +105,18 @@
   "cancel": "Annuler",
   "creating": "Création…",
   "createFolder": "Créer le dossier",
+  "adminVerifyTitle": "Vérification administrateur",
+  "adminUsername": "Nom d'utilisateur",
+  "adminUsernamePlaceholder": "nom d'utilisateur admin",
+  "adminPassword": "Mot de passe",
+  "adminPasswordPlaceholder": "mot de passe admin",
+  "verifying": "Vérification...",
+  "verify": "Vérifier",
+  "areYouAdmin": "Êtes-vous administrateur ?",
+  "admin": "Admin",
+  "adminModeActive": "Mode admin actif",
+  "adminModeActiveMsg": "Le mode admin est actif. Questions illimitées Free Trial activées.",
+  "disableAdminMode": "Désactiver le mode admin",
   "enableScreenFlash": "💡 Activer le flash d'écran",
   "disableScreenFlash": "💡 Désactiver le flash d'écran"
 }

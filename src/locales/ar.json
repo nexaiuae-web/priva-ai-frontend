@@ -105,6 +105,18 @@
   "cancel": "إلغاء",
   "creating": "جاري الإنشاء…",
   "createFolder": "إنشاء مجلد",
+  "adminVerifyTitle": "التحقق من المسؤول",
+  "adminUsername": "اسم المستخدم",
+  "adminUsernamePlaceholder": "اسم المستخدم المسؤول",
+  "adminPassword": "كلمة المرور",
+  "adminPasswordPlaceholder": "كلمة مرور المسؤول",
+  "verifying": "يتم التحقق...",
+  "verify": "تحقق",
+  "areYouAdmin": "هل أنت مسؤول؟",
+  "admin": "مسؤول",
+  "adminModeActive": "وضع المسؤول نشط",
+  "adminModeActiveMsg": "وضع المسؤول نشط. الأسئلة غير المحدودة في النسخة التجريبية المجانية مفعلة.",
+  "disableAdminMode": "إلغاء تفعيل وضع المسؤول",
   "enableScreenFlash": "💡 إضاءة الشاشة",
   "disableScreenFlash": "💡 إيقاف إضاءة الشاشة"
 }
