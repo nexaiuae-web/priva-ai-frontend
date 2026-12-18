@@ -4,7 +4,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist/client",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://priva-ai-platform-n06t.onrender.com/api/:path*" },
+    { "source": "/api/:path*", "destination": "https://unkind-till-scanning.ngrok-free.dev/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

@@ -5,7 +5,7 @@ export { clearWorkspaceClientState } from "./chatSessionStorage";
 import type { AppLocale } from "./locale";
 import { resolveAppLocale } from "./locale";
 
-const PRODUCTION_API_URL = "https://priva-ai-platform.onrender.com";
+const PRODUCTION_API_URL = "https://unkind-till-scanning.ngrok-free.dev";
 
 function normalizeApiBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
@@ -16,10 +16,9 @@ function getConfiguredApiBaseUrl(): string {
 }
 
 /**
- * Resolve the API base URL from VITE_API_URL, falling back to the Render
- * production backend when the env var is not set. Requests must target the
- * Render backend directly (not same-origin /api) because the frontend is
- * hosted on Vercel and has no rewrite proxy to Render.
+ * Resolve the API base URL from VITE_API_URL, falling back to the ngrok
+ * production backend when the env var is not set. Requests target the ngrok
+ * backend directly via the full absolute URL.
  */
 export function getApiBaseUrl(): string {
   return getConfiguredApiBaseUrl();
