@@ -8,11 +8,10 @@ import {
   getResponseHtmlLang,
   getResponseTextAlignment,
   getResponseTextDirection,
-  isArabicScript,
   processCopy,
 } from "../lib/locale";
 import type { ParsedAssistantMessage } from "../lib/chatCitations";
-import { stripCitationNoise } from "../lib/chatCitations";
+import { parseAssistantMessage, stripCitationNoise } from "../lib/chatCitations";
 
 interface AssistantMessageProps {
   content: string;
@@ -259,17 +258,13 @@ export function AssistantMessage({
   parsed,
   isStreaming = false,
 }: AssistantMessageProps) {
-  const display = parsed ?? {
-    answer: stripCitationNoise(content),
-    sources: [],
-  };
+  const display = parsed ?? parseAssistantMessage(content);
 
   const answerText = display.answer;
   const textDir = getResponseTextDirection(answerText);
   const textAlignment = getResponseTextAlignment(answerText);
   const responseLocale = detectLocaleFromText(answerText);
   const sourcesLabel = processCopy[responseLocale].sources;
-  const fileTagPrefix = isArabicScript(answerText) ? "الملف" : "File";
   const showSources = display.sources.length > 0 && !isStreaming;
 
   const formattedMarkdown = useMemo(() => {
@@ -289,8 +284,9 @@ export function AssistantMessage({
         className={`priva-assistant-markdown w-full max-w-full min-w-0 overflow-x-hidden text-sm leading-relaxed text-white/95 ${textAlignment} ${
           isStreaming ? "break-words [overflow-wrap:anywhere]" : ""
         }`}
-        dir={textDir}
+        dir="auto"
         lang={getResponseHtmlLang(answerText)}
+        style={{ unicodeBidi: "plaintext" }}
       >
         {formattedMarkdown ? (
           <div className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] [&_p+p]:mt-0 [&>p:last-child]:mb-0">
@@ -324,12 +320,13 @@ export function AssistantMessage({
               {display.sources.map((filename) => (
                 <li key={filename}>
                   <span
-                    className="inline-flex max-w-full items-center rounded-lg border border-[#00E699]/25 bg-[#041C15]/60 px-3 py-1.5 text-xs font-medium text-[#A3B8B0] backdrop-blur-sm"
+                    className="inline-flex max-w-full items-center rounded-lg border border-[#00E699]/15 bg-[#02140F]/70 px-3 py-1.5 text-xs font-medium text-[#A3B8B0] backdrop-blur-sm"
                     title={filename}
-                    dir={textDir}
+                    dir="auto"
+                    style={{ unicodeBidi: "plaintext" }}
                   >
                     <span className="truncate whitespace-nowrap">
-                      [{fileTagPrefix}: {filename}]
+                      Source: {filename}
                     </span>
                   </span>
                 </li>

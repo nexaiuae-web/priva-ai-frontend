@@ -6,6 +6,7 @@ export interface ChatStreamEvent {
   sources?: ChatSourceRef[];
   /** Deduplicated filenames from all chunks used in the answer */
   source_filenames?: string[];
+  citations?: unknown[];
   answer?: string;
   message?: string;
 }

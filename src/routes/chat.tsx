@@ -73,6 +73,7 @@ import {
 import {
   parseAssistantMessage,
   stripCitationNoise,
+  extractSourceFilenamesFromText,
   type ChatSourceRef,
 } from "../lib/chatCitations";
 import { parseChatStreamPayload, extractTokenFromChatPayload } from "../lib/chatStream";
@@ -104,6 +105,7 @@ export const Route = createFileRoute("/chat")({
 
 interface ChatMessage extends StoredChatMessage {
   sources?: ChatSourceRef[];
+  citations?: unknown[];
 }
 
 type Tab = "chat" | "knowledge";
@@ -280,6 +282,7 @@ function ChatPage() {
             role: m.role,
             content: m.content,
             sources: Array.isArray(m.sources) ? (m.sources as ChatSourceRef[]) : [],
+            citations: Array.isArray(m.citations) ? m.citations : [],
           }));
 
         if (apiMessages.length > 0) {
@@ -513,8 +516,12 @@ function ChatPage() {
     });
   };
 
-  const setAssistantContent = (content: string, sources?: ChatSourceRef[]) => {
-    patchAssistantMessage({ content, sources });
+  const setAssistantContent = (
+    content: string,
+    sources?: ChatSourceRef[],
+    citations?: unknown[],
+  ) => {
+    patchAssistantMessage({ content, sources, citations });
   };
 
   const showAssistantError = (content: string) => {
@@ -540,43 +547,55 @@ function ChatPage() {
     assistantText: string,
     sources: ChatSourceRef[],
     sourceFilenames: string[] = [],
+    citations: unknown[] = [],
   ): {
     text: string;
     sources: ChatSourceRef[];
     sourceFilenames: string[];
+    citations: unknown[];
   } => {
     const trimmed = line.trim();
     if (!trimmed) {
-      return { text: assistantText, sources, sourceFilenames };
+      return { text: assistantText, sources, sourceFilenames, citations };
     }
 
     const payload = trimmed.startsWith("data: ") ? trimmed.slice(6).trim() : trimmed;
     if (!payload || payload === "[DONE]") {
-      return { text: assistantText, sources, sourceFilenames };
+      return { text: assistantText, sources, sourceFilenames, citations };
     }
 
     const event = parseChatStreamPayload(payload);
     if (!event) {
-      return { text: assistantText, sources, sourceFilenames };
+      return { text: assistantText, sources, sourceFilenames, citations };
     }
 
     if (event.type === "sources" && Array.isArray(event.sources)) {
       const names = Array.isArray(event.source_filenames)
         ? event.source_filenames
         : sourceFilenames;
+      const nextCitations = Array.isArray(event.citations) ? event.citations : citations;
       return {
         text: assistantText,
         sources: event.sources,
         sourceFilenames: names,
+        citations: nextCitations,
       };
     }
 
     if (event.type === "token" && event.text) {
+      const extracted = extractSourceFilenamesFromText(event.text);
+      const nextFilenames = extracted.length
+        ? [...sourceFilenames, ...extracted]
+        : sourceFilenames;
+      const nextCitations = Array.isArray(event.citations)
+        ? [...citations, ...event.citations]
+        : citations;
       const piece = stripCitationNoise(event.text);
       return {
         text: appendStreamContent(piece, assistantText),
         sources,
-        sourceFilenames,
+        sourceFilenames: nextFilenames,
+        citations: nextCitations,
       };
     }
 
@@ -586,10 +605,18 @@ function ChatPage() {
       const mergedFilenames = Array.isArray(event.source_filenames)
         ? event.source_filenames
         : sourceFilenames;
+      const mergedCitations = Array.isArray(event.citations)
+        ? event.citations
+        : citations;
+      const extracted = extractSourceFilenamesFromText(finalText);
+      const nextFilenames = extracted.length
+        ? [...mergedFilenames, ...extracted]
+        : mergedFilenames;
       return {
         text: finalText,
         sources: mergedSources,
-        sourceFilenames: mergedFilenames,
+        sourceFilenames: nextFilenames,
+        citations: mergedCitations,
       };
     }
 
@@ -599,14 +626,19 @@ function ChatPage() {
 
     const legacyToken = extractTokenFromChatPayload(event);
     if (legacyToken) {
+      const extracted = extractSourceFilenamesFromText(legacyToken);
+      const nextFilenames = extracted.length
+        ? [...sourceFilenames, ...extracted]
+        : sourceFilenames;
       return {
         text: appendStreamContent(stripCitationNoise(legacyToken), assistantText),
         sources,
-        sourceFilenames,
+        sourceFilenames: nextFilenames,
+        citations,
       };
     }
 
-    return { text: assistantText, sources, sourceFilenames };
+    return { text: assistantText, sources, sourceFilenames, citations };
   };
 
   const handleSend = async () => {
@@ -728,8 +760,11 @@ function ChatPage() {
         const body = contentType.includes("application/json") ? await res.json() : await res.text();
         const text =
           typeof body === "string" ? body : (extractResponseContent(body) ?? JSON.stringify(body));
-        const parsed = parseAssistantMessage(text);
-        setAssistantContent(parsed.answer);
+        const citations = Array.isArray((body as Record<string, unknown>)?.citations)
+          ? ((body as Record<string, unknown>).citations as unknown[])
+          : [];
+        const parsed = parseAssistantMessage(text, [], [], citations);
+        setAssistantContent(parsed.answer, [], citations);
         return;
       }
 
@@ -737,6 +772,7 @@ function ChatPage() {
       let assistantText = "";
       let streamSources: ChatSourceRef[] = [];
       let streamFilenames: string[] = [];
+      let streamCitations: unknown[] = [];
       let buffer = "";
 
       while (true) {
@@ -748,25 +784,44 @@ function ChatPage() {
         for (const line of lines) {
           // Debug: print each raw SSE/JSON chunk received from the chat endpoint.
           console.log("[chat] raw SSE line:", line);
-          const result = processStreamLine(line, assistantText, streamSources, streamFilenames);
+          const result = processStreamLine(
+            line,
+            assistantText,
+            streamSources,
+            streamFilenames,
+            streamCitations,
+          );
           assistantText = result.text;
           streamSources = result.sources;
           streamFilenames = result.sourceFilenames;
-          setAssistantContent(assistantText, streamSources);
+          streamCitations = result.citations;
+          setAssistantContent(assistantText, streamSources, streamCitations);
         }
       }
 
       if (buffer.trim()) {
         // Debug: print the final buffered SSE/JSON chunk.
         console.log("[chat] raw SSE buffer:", buffer);
-        const result = processStreamLine(buffer, assistantText, streamSources, streamFilenames);
+        const result = processStreamLine(
+          buffer,
+          assistantText,
+          streamSources,
+          streamFilenames,
+          streamCitations,
+        );
         assistantText = result.text;
         streamSources = result.sources;
         streamFilenames = result.sourceFilenames;
+        streamCitations = result.citations;
       }
 
-      const parsed = parseAssistantMessage(assistantText, streamSources, streamFilenames);
-      setAssistantContent(parsed.answer, streamSources);
+      const parsed = parseAssistantMessage(
+        assistantText,
+        streamSources,
+        streamFilenames,
+        streamCitations,
+      );
+      setAssistantContent(parsed.answer, streamSources, streamCitations);
 
       if (!parsed.answer.trim()) {
         setAssistantContent(
@@ -1399,7 +1454,12 @@ function ChatPage() {
                   const isStreamingMsg = isLoading && !isUser && idx === messages.length - 1;
                   const assistantParsed = isUser
                     ? null
-                    : parseAssistantMessage(msg.content, msg.sources || []);
+                    : parseAssistantMessage(
+                        msg.content,
+                        msg.sources || [],
+                        [],
+                        msg.citations || [],
+                      );
                   const copyText = isUser
                     ? msg.content
                     : assistantParsed?.answer?.trim() || stripCitationNoise(msg.content);

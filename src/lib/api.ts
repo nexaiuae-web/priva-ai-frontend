@@ -943,6 +943,7 @@ export interface ChatHistoryMessage {
   role: "user" | "assistant";
   content: string;
   sources?: unknown[];
+  citations?: unknown[];
 }
 
 export async function fetchChatHistory({
