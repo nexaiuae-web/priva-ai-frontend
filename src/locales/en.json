@@ -142,5 +142,7 @@
   "otpBackToSaved": "← Back to saved accounts",
   "registeredEmail": "Registered:",
   "sovereignQueriesRemaining": "{{remaining}} / {{limit}} queries remaining",
-  "knowledgeBaseStorageUsed": "{{used}} MB / {{limit}} MB used"
+  "knowledgeBaseStorageUsed": "{{used}} MB / {{limit}} MB used",
+  "unlimited": "Unlimited",
+  "unlimitedQueries": "Queries: Unlimited"
 }

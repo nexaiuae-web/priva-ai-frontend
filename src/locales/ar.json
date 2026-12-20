@@ -118,5 +118,7 @@
   "adminModeActiveMsg": "وضع المسؤول نشط. الأسئلة غير المحدودة في النسخة التجريبية المجانية مفعلة.",
   "disableAdminMode": "إلغاء تفعيل وضع المسؤول",
   "enableScreenFlash": "💡 إضاءة الشاشة",
-  "disableScreenFlash": "💡 إيقاف إضاءة الشاشة"
+  "disableScreenFlash": "💡 إيقاف إضاءة الشاشة",
+  "unlimited": "غير محدود",
+  "unlimitedQueries": "الأسئلة: غير محدود"
 }

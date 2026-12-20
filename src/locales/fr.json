@@ -118,5 +118,7 @@
   "adminModeActiveMsg": "Le mode admin est actif. Questions illimitées Free Trial activées.",
   "disableAdminMode": "Désactiver le mode admin",
   "enableScreenFlash": "💡 Activer le flash d'écran",
-  "disableScreenFlash": "💡 Désactiver le flash d'écran"
+  "disableScreenFlash": "💡 Désactiver le flash d'écran",
+  "unlimited": "Illimité",
+  "unlimitedQueries": "Questions : Illimité"
 }

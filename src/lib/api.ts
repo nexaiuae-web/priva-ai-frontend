@@ -336,6 +336,8 @@ export interface TrialQuotaPayload {
   queries_limit: number;
   storage_used_bytes: number;
   storage_limit_bytes: number;
+  plan?: string;
+  unlimited?: boolean;
 }
 
 export async function sendTrialOtp(
@@ -419,6 +421,13 @@ export async function fetchTrialQuota(token: string): Promise<TrialQuotaPayload>
       body.storage_limit_bytes ?? trial.storage_limit_bytes,
       DEFAULT_TRIAL_STORAGE_LIMIT_BYTES,
     ),
+    plan:
+      typeof body.plan === "string"
+        ? body.plan
+        : typeof trial.plan === "string"
+          ? trial.plan
+          : undefined,
+    unlimited: body.unlimited === true || trial.unlimited === true,
   };
 }
 

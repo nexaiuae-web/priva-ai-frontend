@@ -1162,11 +1162,25 @@ function ChatPage() {
         ) : null}
         {planMode === "free_trial" && trialQuota
           ? (() => {
+              const isUnlimited = trialQuota.plan === "admin" || trialQuota.unlimited === true;
               const queriesUsed = Number(trialQuota.queries_used) || 0;
               const queriesLimit = Number(trialQuota.queries_limit) || 5;
               const queriesRemaining = Math.max(0, queriesLimit - queriesUsed);
               const storageUsedBytes = Number(trialQuota.storage_used_bytes) || 0;
               const storageLimitBytes = Number(trialQuota.storage_limit_bytes) || 5 * 1024 * 1024;
+              if (isUnlimited) {
+                return (
+                  <div className="mt-3 rounded-lg border border-[#00E699]/20 bg-[#041C15]/45 p-3">
+                    <p className="text-[10px] font-semibold text-white">
+                      {t("plan")} <span className="text-[#00E699]">{t("admin")}</span>
+                    </p>
+                    <p className="mt-2 text-[11px] text-[#A3B8B0]">{t("unlimitedQueries")}</p>
+                    <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
+                      {t("storage")} {t("unlimited")}
+                    </p>
+                  </div>
+                );
+              }
               return (
                 <div className="mt-3 rounded-lg border border-[#00E699]/20 bg-[#041C15]/45 p-3">
                   <p className="text-[10px] font-semibold text-white">
