@@ -1110,6 +1110,8 @@ function ChatPage() {
         if (result.token) {
           localStorage.setItem("priva_admin_token", result.token);
         }
+        // Re-fetch quota counters so the sidebar card reflects admin/unlimited status.
+        await refreshUsageCounters();
         setAdminModalOpen(false);
         setAdminUsername("");
         setAdminPassword("");
