@@ -71,10 +71,12 @@ import {
   uploadDocumentInBackground,
 } from "../lib/backgroundUpload";
 import {
+  citationFromValue,
   parseAssistantMessage,
   stripCitationNoise,
   extractSourceFilenamesFromText,
   type ChatSourceRef,
+  type ParsedCitation,
 } from "../lib/chatCitations";
 import { parseChatStreamPayload, extractTokenFromChatPayload } from "../lib/chatStream";
 import {
@@ -504,6 +506,29 @@ function ChatPage() {
     return () => navigator.serviceWorker?.removeEventListener("message", onSwMessage);
   }, [token, companyId, docsUploading]);
 
+  const mergeCitationPayloads = (
+    rawCitations: unknown[],
+    parsedCitations: ParsedCitation[],
+  ): unknown[] => {
+    const out: unknown[] = [...rawCitations];
+    const seen = new Set<string>();
+    for (const item of rawCitations) {
+      const parsed = citationFromValue(item);
+      if (parsed) seen.add(`${parsed.label.toLowerCase()}|${parsed.page || ""}`);
+    }
+    for (const item of parsedCitations) {
+      const key = `${item.label.toLowerCase()}|${item.page || ""}`;
+      if (!item.label || seen.has(key)) continue;
+      seen.add(key);
+      out.push(
+        item.page
+          ? { filename: item.label, page: item.page }
+          : { filename: item.label },
+      );
+    }
+    return out;
+  };
+
   const patchAssistantMessage = (patch: Partial<ChatMessage> & { content?: string }) => {
     setMessages((prev) => {
       const next = [...prev];
@@ -569,14 +594,22 @@ function ChatPage() {
       return { text: assistantText, sources, sourceFilenames, citations };
     }
 
-    if (event.type === "sources" && Array.isArray(event.sources)) {
+    if (
+      event.type === "sources" &&
+      (Array.isArray(event.sources) ||
+        Array.isArray(event.citations) ||
+        Array.isArray(event.source_filenames))
+    ) {
       const names = Array.isArray(event.source_filenames)
         ? event.source_filenames
         : sourceFilenames;
-      const nextCitations = Array.isArray(event.citations) ? event.citations : citations;
+      const nextSources = Array.isArray(event.sources) ? event.sources : sources;
+      const nextCitations = Array.isArray(event.citations)
+        ? [...citations, ...event.citations]
+        : citations;
       return {
         text: assistantText,
-        sources: event.sources,
+        sources: nextSources,
         sourceFilenames: names,
         citations: nextCitations,
       };
@@ -630,11 +663,24 @@ function ChatPage() {
       const nextFilenames = extracted.length
         ? [...sourceFilenames, ...extracted]
         : sourceFilenames;
+      const legacyRecord = event as Record<string, unknown>;
+      const nestedData =
+        legacyRecord.data && typeof legacyRecord.data === "object"
+          ? (legacyRecord.data as Record<string, unknown>)
+          : null;
+      const incomingCitations = Array.isArray(legacyRecord.citations)
+        ? legacyRecord.citations
+        : Array.isArray(nestedData?.citations)
+          ? (nestedData?.citations as unknown[])
+          : [];
+      const nextCitations = incomingCitations.length
+        ? [...citations, ...incomingCitations]
+        : citations;
       return {
         text: appendStreamContent(stripCitationNoise(legacyToken), assistantText),
         sources,
         sourceFilenames: nextFilenames,
-        citations,
+        citations: nextCitations,
       };
     }
 
@@ -764,7 +810,11 @@ function ChatPage() {
           ? ((body as Record<string, unknown>).citations as unknown[])
           : [];
         const parsed = parseAssistantMessage(text, [], [], citations);
-        setAssistantContent(parsed.answer, [], citations);
+        setAssistantContent(
+          parsed.answer,
+          [],
+          mergeCitationPayloads(citations, parsed.citations),
+        );
         return;
       }
 
@@ -821,7 +871,11 @@ function ChatPage() {
         streamFilenames,
         streamCitations,
       );
-      setAssistantContent(parsed.answer, streamSources, streamCitations);
+      setAssistantContent(
+        parsed.answer,
+        streamSources,
+        mergeCitationPayloads(streamCitations, parsed.citations),
+      );
 
       if (!parsed.answer.trim()) {
         setAssistantContent(
