@@ -60,6 +60,9 @@ import {
   TRIAL_LIMIT_MESSAGE,
   wouldExceedStorageQuota,
   fetchAdminVerify,
+  loadAdminToken,
+  persistAdminToken,
+  clearAdminToken,
   type QuestionUsageSnapshot,
   type TrialQuotaPayload,
   type AdminVerifyPayload,
@@ -149,10 +152,8 @@ function ChatPage() {
   } | null>(null);
   const [questionUsage, setQuestionUsage] = useState<QuestionUsageSnapshot | null>(null);
   const [trialQuota, setTrialQuota] = useState<TrialQuotaPayload | null>(null);
-  const [isAdminMode, setIsAdminMode] = useState(() => {
-  const storedToken = localStorage.getItem("priva_admin_token");
-  return storedToken ? true : false;
-});
+  const [adminToken, setAdminToken] = useState<string | null>(() => loadAdminToken());
+  const [isAdminMode, setIsAdminMode] = useState(() => Boolean(loadAdminToken()));
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [adminUsername, setAdminUsername] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
@@ -205,6 +206,13 @@ function ChatPage() {
    * could resolve with stale pre-action numbers.
    */
   const refreshUsageCounters = useCallback(async () => {
+    // Admin Mode never uses or displays Free Trial counters.
+    if (isAdminMode) {
+      setTrialQuota(null);
+      setTrialStatus(null);
+      setQuestionUsage(null);
+      return;
+    }
     const activeToken = getBearerAccessToken() ?? token;
     if (!activeToken) return;
     try {
@@ -222,7 +230,7 @@ function ChatPage() {
     } catch (err) {
       console.warn("[usage] counter refresh failed:", err);
     }
-  }, [applyTrialStatusSnapshot, planMode, token]);
+  }, [applyTrialStatusSnapshot, isAdminMode, planMode, token]);
 
   useEffect(() => {
     // Defense in depth — beforeLoad + RequireAuth already enforce this.
@@ -409,6 +417,10 @@ function ChatPage() {
 
   useEffect(() => {
     if (!token) return;
+    if (isAdminMode) {
+      setTrialStatus(null);
+      return;
+    }
     const controller = new AbortController();
     void (async () => {
       try {
@@ -422,10 +434,10 @@ function ChatPage() {
       }
     })();
     return () => controller.abort();
-  }, [token, planMode, applyTrialStatusSnapshot]);
+  }, [token, planMode, isAdminMode, applyTrialStatusSnapshot]);
 
   useEffect(() => {
-    if (!token || planMode === "free_trial") {
+    if (!token || planMode === "free_trial" || isAdminMode) {
       setQuestionUsage(null);
       return;
     }
@@ -437,10 +449,10 @@ function ChatPage() {
       }
     })();
     return () => controller.abort();
-  }, [token, planMode]);
+  }, [token, planMode, isAdminMode]);
 
   useEffect(() => {
-    if (!token || planMode !== "free_trial") {
+    if (!token || planMode !== "free_trial" || isAdminMode) {
       setTrialQuota(null);
       return;
     }
@@ -458,7 +470,7 @@ function ChatPage() {
       }
     })();
     return () => controller.abort();
-  }, [token, planMode]);
+  }, [token, planMode, isAdminMode]);
 
   useEffect(() => {
     if (!token || !companyId || docsUploading) return;
@@ -690,7 +702,16 @@ function ChatPage() {
   const handleSend = async () => {
     if (!input.trim() || isLoading) return;
 
-    if (planMode === "free_trial" && !isAdminMode) {
+    const activeAdminToken = isAdminMode ? (adminToken ?? loadAdminToken()) : null;
+    if (isAdminMode && !activeAdminToken) {
+      toast.error("Admin session expired. Verify admin again.", { duration: 5000 });
+      setIsAdminMode(false);
+      setAdminToken(null);
+      return;
+    }
+    const adminActive = Boolean(activeAdminToken);
+
+    if (planMode === "free_trial" && !adminActive) {
       const remaining = trialQuota
         ? Math.max(
             0,
@@ -722,21 +743,26 @@ function ChatPage() {
     try {
       const accessTokenForRequest =
         auth?.token ?? auth?.accessToken ?? getBearerAccessToken() ?? token ?? loadAuthSession()?.token ?? null;
-      if (!accessTokenForRequest) {
+      if (!accessTokenForRequest && !activeAdminToken) {
         clearAuth();
         void navigate({ to: "/", replace: true });
         return;
       }
 
       const chatUrl = `${API_BASE}/api/chat`;
-      // Explicitly attach the Bearer token for workspace/company chat requests.
+      // Admin Mode sends the admin token only; Free Trial/premium send the session token.
       const requestHeaders = await buildClientHeaders({
-        token: accessTokenForRequest,
-        planMode,
+        token: adminActive ? null : accessTokenForRequest,
+        adminToken: adminActive ? activeAdminToken : null,
+        planMode: adminActive ? "premium" : planMode,
         contentType: "application/json",
         accept: "text/event-stream",
       });
-      if (accessTokenForRequest) {
+      if (adminActive && activeAdminToken) {
+        requestHeaders.Authorization = `Bearer ${activeAdminToken}`;
+        requestHeaders["x-admin-token"] = activeAdminToken;
+        requestHeaders["x-plan-mode"] = "premium";
+      } else if (accessTokenForRequest) {
         requestHeaders.Authorization = `Bearer ${accessTokenForRequest}`;
       }
       const res = await fetchWithRetry(chatUrl, {
@@ -904,21 +930,23 @@ function ChatPage() {
 
     try {
       const MAX_TRIAL_FILE_SIZE = 5 * 1024 * 1024;
-      if (planMode === "free_trial" && file.size > MAX_TRIAL_FILE_SIZE) {
+      if (planMode === "free_trial" && !isAdminMode && file.size > MAX_TRIAL_FILE_SIZE) {
         toast.error("Free Trial limit: Maximum file size is 5MB.", { duration: 5000 });
         return;
       }
 
-      const quota = await fetchStorageQuotaSnapshot({
-        token,
-        planMode,
-        cached: trialStatus
-          ? {
-              usedBytes: trialStatus.storage_used_bytes,
-              limitBytes: trialStatus.storage_limit_bytes,
-            }
-          : null,
-      });
+      const quota = isAdminMode
+        ? null
+        : await fetchStorageQuotaSnapshot({
+            token,
+            planMode,
+            cached: trialStatus
+              ? {
+                  usedBytes: trialStatus.storage_used_bytes,
+                  limitBytes: trialStatus.storage_limit_bytes,
+                }
+              : null,
+          });
 
       if (quota && wouldExceedStorageQuota(quota.usedBytes, quota.limitBytes, file.size)) {
         showStorageQuotaToast();
@@ -1145,7 +1173,11 @@ function ChatPage() {
     setDocsError("");
     setInput("");
     setTrialStatus(null);
+    setTrialQuota(null);
     setQuestionUsage(null);
+    clearAdminToken();
+    setAdminToken(null);
+    setIsAdminMode(false);
     setMobileNavOpen(false);
     navigate({ to: "/" });
   };
@@ -1159,14 +1191,17 @@ function ChatPage() {
         password: adminPassword,
       });
       if (result.ok && result.admin) {
-        setIsAdminMode(true);
-        // Store the admin token in localStorage for API auth
-        if (result.token) {
-          localStorage.setItem("priva_admin_token", result.token);
+        if (!result.token) {
+          setAdminError("Admin verification did not return a token.");
+          return;
         }
-        // Clear stale quota numbers, then re-fetch so the card reflects admin status.
+        persistAdminToken(result.token);
+        setAdminToken(result.token);
+        setIsAdminMode(true);
+        // Clear all stale Free Trial counters; Admin Mode does not use them.
         setTrialQuota(null);
-        await refreshUsageCounters();
+        setTrialStatus(null);
+        setQuestionUsage(null);
         setAdminModalOpen(false);
         setAdminUsername("");
         setAdminPassword("");
@@ -1185,12 +1220,16 @@ function ChatPage() {
 
   const handleCancelAdmin = () => {
     setIsAdminMode(false);
+    setAdminToken(null);
     setAdminModalOpen(false);
     setAdminUsername("");
     setAdminPassword("");
     setAdminError("");
-    // Clear the admin token from localStorage
-    localStorage.removeItem("priva_admin_token");
+    // Clear admin state and stale counters; effects reload Free Trial data.
+    clearAdminToken();
+    setTrialQuota(null);
+    setTrialStatus(null);
+    setQuestionUsage(null);
   };
 
   const handleNavTab = (tab: Tab) => {

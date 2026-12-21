@@ -278,21 +278,30 @@ export async function buildClientHeaders({
   planMode = "premium",
   contentType = null,
   accept = null,
+  adminToken = null,
 }: {
   token?: string | null;
   planMode?: PlanMode;
   contentType?: string | null;
   accept?: string | null;
+  adminToken?: string | null;
 } = {}): Promise<Record<string, string>> {
   const headers: Record<string, string> = {};
   if (contentType) headers["Content-Type"] = contentType;
   if (accept) headers.Accept = accept;
   const resolvedToken = explicitToken === null ? null : (explicitToken ?? getBearerAccessToken());
-  if (resolvedToken) headers.Authorization = `Bearer ${resolvedToken}`;
   const fingerprint = await getDeviceFingerprint();
   headers["x-device-fingerprint"] = fingerprint;
-  const effectivePlanMode: PlanMode = resolvedToken === "trial_guest" ? "free_trial" : planMode;
-  headers["x-plan-mode"] = effectivePlanMode;
+  if (adminToken) {
+    // Admin Mode uses only the admin credential; never send the trial identity.
+    headers.Authorization = `Bearer ${adminToken}`;
+    headers["x-admin-token"] = adminToken;
+    headers["x-plan-mode"] = "premium";
+  } else {
+    if (resolvedToken) headers.Authorization = `Bearer ${resolvedToken}`;
+    const effectivePlanMode: PlanMode = resolvedToken === "trial_guest" ? "free_trial" : planMode;
+    headers["x-plan-mode"] = effectivePlanMode;
+  }
   if (MASTER_KEY) {
     headers["x-master-key"] = MASTER_KEY;
   }
@@ -486,6 +495,24 @@ export async function fetchTrialQuota(token: string): Promise<TrialQuotaPayload>
     plan: typeof planValue === "string" ? planValue : undefined,
     unlimited: unlimitedFlag || sentinelUnlimited,
   };
+}
+
+export const ADMIN_TOKEN_STORAGE_KEY = "priva_admin_token";
+
+export function loadAdminToken(): string | null {
+  if (!canUseWebStorage()) return null;
+  const token = localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+  return token ? token : null;
+}
+
+export function persistAdminToken(token: string): void {
+  if (!canUseWebStorage()) return;
+  localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+}
+
+export function clearAdminToken(): void {
+  if (!canUseWebStorage()) return;
+  localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
 }
 
 export interface AdminVerifyPayload {
