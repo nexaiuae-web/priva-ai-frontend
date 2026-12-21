@@ -4,9 +4,15 @@ export interface ChatSourceRef {
   page_label?: string | null;
 }
 
+export interface ParsedCitation {
+  label: string;
+  page?: string;
+}
+
 export interface ParsedAssistantMessage {
   answer: string;
   sources: string[];
+  citations: ParsedCitation[];
 }
 
 const INLINE_CITATION_RE = /\[(?:Source|قطعة)\s*\d+\]/gi;
@@ -43,15 +49,65 @@ export function extractSourceFilenamesFromText(text: string): string[] {
   return out;
 }
 
-function filenameFromCitation(value: unknown): string | null {
-  if (typeof value === "string") return normalizeFilename(value);
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const candidate =
-      record.filename ?? record.name ?? record.title ?? record.source ?? record.file;
-    if (typeof candidate === "string") return normalizeFilename(candidate);
+function parseCitationString(raw: string): ParsedCitation | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+  const filename = extractFilenameFromLine(cleaned);
+  const label =
+    filename || normalizeFilename(cleaned.split("|")[0] ?? cleaned);
+  if (!label) return null;
+  const pageMatch = cleaned.match(
+    /(?:page\/section|page|section|chunk)\s*[:#]?\s*([^\n|,;]+)/i,
+  );
+  const page = pageMatch?.[1]?.trim();
+  return page ? { label, page } : { label };
+}
+
+export function citationFromValue(value: unknown): ParsedCitation | null {
+  if (typeof value === "string") return parseCitationString(value);
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const primary = [
+    record.filename,
+    record.name,
+    record.title,
+    record.source,
+    record.file,
+    record.document,
+    record.doc,
+  ].find((item): item is string => typeof item === "string" && item.trim().length > 0);
+  const textCandidate =
+    typeof record.citation === "string"
+      ? record.citation
+      : typeof record.text === "string"
+        ? record.text
+        : undefined;
+  const base = primary ?? textCandidate;
+  if (!base) return null;
+  const parsed = parseCitationString(base);
+  if (!parsed) return null;
+  const pageRaw =
+    record.page_label ??
+    record.page ??
+    record.section ??
+    record.chunk ??
+    record.page_number;
+  let page = parsed.page;
+  if (typeof pageRaw === "string" && pageRaw.trim()) page = pageRaw.trim();
+  else if (typeof pageRaw === "number") page = String(pageRaw);
+  return page ? { label: parsed.label, page } : { label: parsed.label };
+}
+
+function uniqueCitations(citations: ParsedCitation[]): ParsedCitation[] {
+  const seen = new Set<string>();
+  const out: ParsedCitation[] = [];
+  for (const item of citations) {
+    const key = `${item.label.toLowerCase()}|${item.page || ""}`;
+    if (!item.label || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
   }
-  return null;
+  return out;
 }
 
 function uniqueFilenames(names: string[]): string[] {
@@ -100,18 +156,29 @@ export function parseAssistantMessage(
     : [];
 
   const fromStream = streamSources
-    .map((s) => (s.filename ? normalizeFilename(s.filename) : null))
-    .filter((name): name is string => Boolean(name));
+    .map((source) => citationFromValue(source))
+    .filter((item): item is ParsedCitation => Boolean(item));
 
   const fromFilenameList = streamFilenames
     .map((name) => normalizeFilename(name))
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((label) => ({ label }));
 
-  const fromTextSources = extractSourceFilenamesFromText(text);
+  const fromTextSources = extractSourceFilenamesFromText(text).map(
+    (label) => ({ label }),
+  );
 
   const fromCitations = citations
-    .map((value) => filenameFromCitation(value))
-    .filter((name): name is string => Boolean(name));
+    .map((value) => citationFromValue(value))
+    .filter((item): item is ParsedCitation => Boolean(item));
+
+  const allCitations = uniqueCitations([
+    ...sectionFilenames.map((label) => ({ label })),
+    ...fromTextSources,
+    ...fromStream,
+    ...fromFilenameList,
+    ...fromCitations,
+  ]);
 
   const answer = stripCitationNoise(
     sectionMatch ? text.replace(SOURCES_SECTION_RE, "") : text,
@@ -119,12 +186,7 @@ export function parseAssistantMessage(
 
   return {
     answer: answer.trim(),
-    sources: uniqueFilenames([
-      ...sectionFilenames,
-      ...fromTextSources,
-      ...fromStream,
-      ...fromFilenameList,
-      ...fromCitations,
-    ]),
+    sources: uniqueFilenames(allCitations.map((item) => item.label)),
+    citations: allCitations,
   };
 }

@@ -6,16 +6,19 @@ import type { AppLocale } from "../lib/locale";
 import {
   detectLocaleFromText,
   getResponseHtmlLang,
-  getResponseTextAlignment,
   getResponseTextDirection,
   processCopy,
 } from "../lib/locale";
-import type { ParsedAssistantMessage } from "../lib/chatCitations";
-import { parseAssistantMessage, stripCitationNoise } from "../lib/chatCitations";
+import type {
+  ParsedAssistantMessage,
+  ParsedCitation,
+} from "../lib/chatCitations";
+import { parseAssistantMessage } from "../lib/chatCitations";
 
 interface AssistantMessageProps {
   content: string;
   parsed?: ParsedAssistantMessage | null;
+  citations?: unknown[];
   locale?: AppLocale;
   isStreaming?: boolean;
 }
@@ -32,7 +35,7 @@ const SECTION_HEADER_LINE_RE =
   /^(?:\*\*)?\s*(?:(?:أولاً|ثانياً|ثالثاً|رابعاً|خامساً|سادساً|الخلاصة|الملخص|النتيجة|الخاتمة)|(?:First|Second|Third|Fourth|Fifth|Sixth|Conclusion|Summary|Introduction|Overview)|(?:Premier|Deuxième|Troisième|Quatrième|Cinquième|Conclusion|Résumé|Introduction)|(?:Section\s+\d+|[IVXLC]+\.))[\s:：\-–—]/i;
 
 const WRAP_CLASSES =
-  "min-w-0 max-w-full break-words [overflow-wrap:anywhere] whitespace-pre-wrap";
+  "min-w-0 max-w-full break-words [overflow-wrap:anywhere]";
 
 function StreamingCursor({ textDir }: { textDir: "rtl" | "ltr" }) {
   return (
@@ -74,7 +77,7 @@ function injectBreaksBeforeSectionHeaders(text: string): string {
 function injectBreaksBeforeInlineListMarkers(text: string): string {
   return text.replace(
     /([^\n])\s*(?=\b\d+\.\s+|\s*[*\-+•]\s+)/g,
-    "$1\n\n",
+    "$1\n",
   );
 }
 
@@ -84,11 +87,16 @@ function stripMarkdownBoldMarkers(text: string): string {
 }
 
 /**
- * Split inline explanation text onto its own paragraph when it immediately
- * follows a section-title colon (e.g. "1. Title : Le dossier...").
+ * Split explanation text onto its own line only after section-title colons
+ * (e.g. "Summary: ..."). Do not split normal sentences or URLs at colons.
  */
 function injectBreaksAfterSectionTitleColons(text: string): string {
-  return text.replace(/(:\s+)(?=\S)/g, ":\n\n");
+  return text
+    .split("\n")
+    .map((line) =>
+      isSectionHeaderLine(line) ? line.replace(/:\s+(?=\S)/, ":\n") : line,
+    )
+    .join("\n");
 }
 
 function injectStructuralBreaks(text: string): string {
@@ -122,7 +130,14 @@ function normalizeSingleNewlinesToParagraphs(text: string): string {
     const isCurrentList = isListLine(line);
     const isNextList = isListLine(next);
 
-    if (isCurrentList || isNextList) {
+    // Keep adjacent list items tight, but give lists a normal paragraph gap.
+    if (isCurrentList && isNextList) {
+      parts.push("\n");
+      continue;
+    }
+
+    // A heading/title line that ends with a colon only needs a line break.
+    if (/:\s*$/.test(line.trim())) {
       parts.push("\n");
       continue;
     }
@@ -131,6 +146,14 @@ function normalizeSingleNewlinesToParagraphs(text: string): string {
   }
 
   return parts.join("").replace(/\n{3,}/g, "\n\n");
+}
+
+/** Collapse blank lines between adjacent list items so bullets stay tight. */
+function tightenListSpacing(text: string): string {
+  return text.replace(
+    /((?:^|\n)\s*(?:[*\-+•]|\d+[.)])\s+[^\n]*)\n{2,}(?=\s*(?:[*\-+•]|\d+[.)])\s+)/g,
+    "$1\n",
+  );
 }
 
 /**
@@ -152,22 +175,35 @@ function prepareAssistantMarkdown(source: string): string {
   processed = injectBreaksBeforeSectionHeaders(processed);
   processed = injectBreaksAfterSectionTitleColons(processed);
   processed = normalizeSingleNewlinesToParagraphs(processed);
+  processed = tightenListSpacing(processed);
   processed = escapeNumberedSectionMarkers(processed);
   return processed;
 }
 
+const INLINE_ISOLATE = { unicodeBidi: "isolate" as const };
+
 const PARAGRAPH_CLASSES =
-  "mb-4 block text-sm font-normal leading-relaxed text-white/95 last:mb-0 break-words whitespace-pre-wrap [overflow-wrap:anywhere]";
+  "mb-2 block text-sm font-normal leading-relaxed text-white/95 last:mb-0 break-words [overflow-wrap:anywhere]";
 
 /** Tight PRIVA-themed markdown — RTL/LTR safe, enforced paragraph rhythm */
 const markdownComponents: Components = {
   p: ({ children }) => <p className={PARAGRAPH_CLASSES}>{children}</p>,
   br: () => <br className="leading-relaxed" />,
   strong: ({ children }) => (
-    <strong className="font-semibold break-words text-white">{children}</strong>
+    <strong
+      dir="auto"
+      style={INLINE_ISOLATE}
+      className="font-semibold break-words text-white"
+    >
+      {children}
+    </strong>
   ),
   em: ({ children }) => (
-    <em className="break-words text-white/90 not-italic opacity-95">
+    <em
+      dir="auto"
+      style={INLINE_ISOLATE}
+      className="break-words text-white/90 not-italic opacity-95"
+    >
       {children}
     </em>
   ),
@@ -194,22 +230,20 @@ const markdownComponents: Components = {
   ),
   ul: ({ children }) => (
     <ul
-      className={`mb-2.5 max-w-full list-disc space-y-1 ps-5 leading-relaxed marker:text-[#00E699]/70 last:mb-0 ${WRAP_CLASSES}`}
+      className="mb-2 max-w-full list-disc space-y-1 ps-5 leading-relaxed marker:text-[#00E699]/70 last:mb-0"
     >
       {children}
     </ul>
   ),
   ol: ({ children }) => (
     <ol
-      className={`mb-2.5 max-w-full list-decimal space-y-1 ps-5 leading-relaxed marker:text-[#00E699]/70 last:mb-0 ${WRAP_CLASSES}`}
+      className="mb-2 max-w-full list-decimal space-y-1 ps-5 leading-relaxed marker:text-[#00E699]/70 last:mb-0"
     >
       {children}
     </ol>
   ),
   li: ({ children }) => (
-    <li
-      className={`max-w-full text-white/95 ${WRAP_CLASSES} [&>p]:mb-2 [&>p]:block [&>p]:text-sm [&>p]:leading-relaxed`}
-    >
+    <li className="max-w-full break-words [overflow-wrap:anywhere] text-white/95 [&>p]:mb-0 [&>p]:mt-0 [&>p]:text-sm [&>p]:leading-relaxed">
       {children}
     </li>
   ),
@@ -224,6 +258,8 @@ const markdownComponents: Components = {
   a: ({ href, children }) => (
     <a
       href={href}
+      dir="auto"
+      style={INLINE_ISOLATE}
       className="break-words text-[#00E699] underline decoration-[#00E699]/40 underline-offset-2 hover:text-[#00E699]/90"
       target="_blank"
       rel="noopener noreferrer"
@@ -241,7 +277,11 @@ const markdownComponents: Components = {
       );
     }
     return (
-      <code className="break-words rounded bg-[#041C15]/70 px-1 py-0.5 text-xs text-[#00E699]/95">
+      <code
+        dir="auto"
+        style={INLINE_ISOLATE}
+        className="break-words rounded bg-[#041C15]/70 px-1 py-0.5 text-xs text-[#00E699]/95"
+      >
         {children}
       </code>
     );
@@ -256,16 +296,20 @@ const markdownComponents: Components = {
 export function AssistantMessage({
   content,
   parsed,
+  citations = [],
   isStreaming = false,
 }: AssistantMessageProps) {
-  const display = parsed ?? parseAssistantMessage(content);
+  const display = parsed ?? parseAssistantMessage(content, [], [], citations);
 
   const answerText = display.answer;
   const textDir = getResponseTextDirection(answerText);
-  const textAlignment = getResponseTextAlignment(answerText);
   const responseLocale = detectLocaleFromText(answerText);
   const sourcesLabel = processCopy[responseLocale].sources;
-  const showSources = display.sources.length > 0 && !isStreaming;
+  const badges: ParsedCitation[] =
+    display.citations.length > 0
+      ? display.citations
+      : display.sources.map((label) => ({ label }));
+  const showSources = badges.length > 0 && !isStreaming;
 
   const formattedMarkdown = useMemo(() => {
     const raw = answerText.replace(/\r\n/g, "\n").trim();
@@ -279,14 +323,13 @@ export function AssistantMessage({
   }, [answerText, isStreaming]);
 
   return (
-    <div className="min-w-0 max-w-full space-y-3" dir={textDir}>
+    <div className="min-w-0 max-w-full space-y-2" dir={textDir}>
       <div
-        className={`priva-assistant-markdown w-full max-w-full min-w-0 overflow-x-hidden text-sm leading-relaxed text-white/95 ${textAlignment} ${
+        className={`priva-assistant-markdown w-full max-w-full min-w-0 overflow-x-hidden text-start text-sm leading-relaxed text-white/95 ${
           isStreaming ? "break-words [overflow-wrap:anywhere]" : ""
         }`}
-        dir="auto"
+        dir={textDir}
         lang={getResponseHtmlLang(answerText)}
-        style={{ unicodeBidi: "plaintext" }}
       >
         {formattedMarkdown ? (
           <div className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] [&_p+p]:mt-0 [&>p:last-child]:mb-0">
@@ -306,34 +349,40 @@ export function AssistantMessage({
       </div>
 
       {showSources ? (
-        <>
-          <div
-            className="border-t border-[#00E699]/15"
-            role="separator"
-            aria-hidden
-          />
-          <div>
-            <p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-[#00E699]/90">
-              {sourcesLabel}
-            </p>
-            <ul className="flex flex-row flex-wrap gap-2">
-              {display.sources.map((filename) => (
-                <li key={filename}>
-                  <span
-                    className="inline-flex max-w-full items-center rounded-lg border border-[#00E699]/15 bg-[#02140F]/70 px-3 py-1.5 text-xs font-medium text-[#A3B8B0] backdrop-blur-sm"
-                    title={filename}
-                    dir="auto"
-                    style={{ unicodeBidi: "plaintext" }}
-                  >
-                    <span className="truncate whitespace-nowrap">
-                      Source: {filename}
-                    </span>
+        <div className="border-t border-[#00E699]/15 pt-2">
+          <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-[#00E699]/90">
+            {sourcesLabel}
+          </p>
+          <ul className="flex flex-row flex-wrap gap-1.5" dir="auto">
+            {badges.map((badge, index) => (
+              <li
+                key={`${badge.label}|${badge.page ?? ""}|${index}`}
+                className="min-w-0 max-w-full"
+              >
+                <span
+                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#00E699]/15 bg-[#02140F]/70 px-2.5 py-1 text-[11px] font-medium text-[#A3B8B0] backdrop-blur-sm"
+                  title={
+                    badge.page ? `${badge.label} — ${badge.page}` : badge.label
+                  }
+                  dir="auto"
+                  style={INLINE_ISOLATE}
+                >
+                  <span className="truncate whitespace-nowrap">
+                    {badge.label}
                   </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </>
+                  {badge.page ? (
+                    <span
+                      className="shrink-0 rounded bg-[#00E699]/10 px-1.5 py-0.5 text-[10px] text-[#00E699]/90"
+                      dir="auto"
+                    >
+                      {badge.page}
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
     </div>
   );
