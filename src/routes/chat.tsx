@@ -168,8 +168,11 @@ function ChatPage() {
   // Authorization header is always populated for company/workspace chats.
   const token = auth?.token ?? auth?.accessToken ?? contextAccessToken ?? getBearerAccessToken() ?? null;
   const companyId = auth?.companyId ?? "default";
-  const companyLabel =
-    planMode === "free_trial" ? t("freeTrial") : (auth?.companyName ?? companyId);
+  const companyLabel = isAdminMode
+    ? t("admin")
+    : planMode === "free_trial"
+      ? t("freeTrial")
+      : (auth?.companyName ?? companyId);
 
   const showStorageQuotaToast = useCallback(() => {
     toast.error(getStorageQuotaExceededMessage(locale), { duration: 6000 });

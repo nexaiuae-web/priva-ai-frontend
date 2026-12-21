@@ -1192,10 +1192,13 @@ export async function fetchWithRetry(
   let lastError: unknown;
 
   // Explicit token-based auth: the Vercel rewrite proxy does not reliably
-  // forward HttpOnly cookies, so always pull the bearer token from localStorage
-  // and inject it into the Authorization header for every API request.
+  // forward HttpOnly cookies, so pull the bearer token from localStorage and
+  // inject it when the caller did not already provide an Authorization header.
+  // An explicit header (for example the Admin Mode token) must never be replaced.
   const authToken = getBearerAccessToken();
-  const authenticatedInit: RequestInit | undefined = authToken
+  const callerHeaders = init?.headers ? new Headers(init.headers) : null;
+  const hasExplicitAuthorization = callerHeaders?.has("Authorization") ?? false;
+  const authenticatedInit: RequestInit | undefined = authToken && !hasExplicitAuthorization
     ? (() => {
         const headers = new Headers(init?.headers);
         headers.set("Authorization", `Bearer ${authToken}`);
