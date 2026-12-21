@@ -396,6 +396,37 @@ function toFiniteNumber(value: unknown, fallback: number): number {
  * unwrapped from `trial`. A flat `{ queries_used, queries_limit, ... }` shape is
  * still accepted for backwards compatibility.
  */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * Finds admin/unlimited flags at any nesting level of the quota response.
+ * The backend may return them at the top level, under `trial`, or inside a
+ * nested `quota`/`limits` object.
+ */
+function hasAdminUnlimitedFlag(value: unknown, depth = 0): boolean {
+  if (depth > 4 || !value || typeof value !== "object") return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasAdminUnlimitedFlag(item, depth + 1));
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.plan === "string" && record.plan.toLowerCase() === "admin") {
+    return true;
+  }
+  if (
+    record.unlimited === true ||
+    record.is_admin === true ||
+    record.admin_mode === true ||
+    record.adminMode === true
+  ) {
+    return true;
+  }
+  return Object.values(record).some((child) => hasAdminUnlimitedFlag(child, depth + 1));
+}
+
 export async function fetchTrialQuota(token: string): Promise<TrialQuotaPayload> {
   const headers = await buildClientHeaders({ token, planMode: "free_trial" });
   const res = await fetchWithRetry(buildApiUrl("/api/trial/quota"), { headers });
@@ -404,30 +435,56 @@ export async function fetchTrialQuota(token: string): Promise<TrialQuotaPayload>
     throw new Error("Failed to load trial quota.");
   }
 
-  const trial =
-    body.trial && typeof body.trial === "object"
-      ? (body.trial as Record<string, unknown>)
-      : ({} as Record<string, unknown>);
+  const trial = asRecord(body.trial) ?? {};
+  const containers = [
+    body,
+    trial,
+    asRecord(body.quota),
+    asRecord(body.data),
+    asRecord(body.usage),
+    asRecord(body.limits),
+  ].filter((item): item is Record<string, unknown> => item !== null);
+
+  const pick = (keys: string[], nestedKey?: string): unknown => {
+    for (const container of containers) {
+      for (const key of keys) {
+        const value = container[key];
+        if (value !== undefined && value !== null) return value;
+      }
+      if (nestedKey) {
+        const nested = asRecord(container[nestedKey]);
+        if (nested) {
+          for (const key of keys) {
+            const value = nested[key];
+            if (value !== undefined && value !== null) return value;
+          }
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const queriesLimit = toFiniteNumber(pick(["queries_limit", "request_limit", "limit"], "queries"), 5);
+  const storageLimitBytes = toFiniteNumber(
+    pick(["storage_limit_bytes", "limit_bytes"], "storage"),
+    DEFAULT_TRIAL_STORAGE_LIMIT_BYTES,
+  );
+  const hugeSentinel = Number.MAX_SAFE_INTEGER;
+  const unlimitedFlag = hasAdminUnlimitedFlag(body);
+  const sentinelUnlimited = queriesLimit >= hugeSentinel || storageLimitBytes >= hugeSentinel;
+  const planValue = pick(["plan"]);
 
   return {
     email: typeof body.email === "string" ? body.email : "",
-    queries_used: toFiniteNumber(body.queries_used ?? trial.request_count, 0),
-    queries_limit: toFiniteNumber(body.queries_limit ?? trial.request_limit, 5),
+    queries_used: toFiniteNumber(pick(["queries_used", "request_count", "used"], "queries"), 0),
+    queries_limit: queriesLimit,
     storage_used_bytes: toFiniteNumber(
-      body.storage_used_bytes ?? trial.storage_used_bytes,
+      pick(["storage_used_bytes", "used_bytes"], "storage"),
       0,
     ),
-    storage_limit_bytes: toFiniteNumber(
-      body.storage_limit_bytes ?? trial.storage_limit_bytes,
-      DEFAULT_TRIAL_STORAGE_LIMIT_BYTES,
-    ),
-    plan:
-      typeof body.plan === "string"
-        ? body.plan
-        : typeof trial.plan === "string"
-          ? trial.plan
-          : undefined,
-    unlimited: body.unlimited === true || trial.unlimited === true,
+    storage_limit_bytes: storageLimitBytes,
+    plan: typeof planValue === "string" ? planValue : undefined,
+    unlimited: unlimitedFlag || sentinelUnlimited,
   };
 }
 
