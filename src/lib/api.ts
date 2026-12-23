@@ -30,6 +30,18 @@ export function buildApiUrl(path: string): string {
   return base ? `${base}${normalizedPath}` : normalizedPath;
 }
 
+export const NGROK_SKIP_WARNING_HEADER = "ngrok-skip-browser-warning";
+
+function isBackendApiRequest(input: RequestInfo | URL): boolean {
+  const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  try {
+    const base = typeof window !== "undefined" ? window.location.href : "http://localhost";
+    return new URL(raw, base).origin === new URL(getApiBaseUrl()).origin;
+  } catch {
+    return false;
+  }
+}
+
 export const API_BASE = getApiBaseUrl();
 
 const MASTER_KEY = import.meta.env.VITE_MASTER_KEY?.trim() || "";
@@ -287,6 +299,7 @@ export async function buildClientHeaders({
   adminToken?: string | null;
 } = {}): Promise<Record<string, string>> {
   const headers: Record<string, string> = {};
+  headers[NGROK_SKIP_WARNING_HEADER] = "true";
   if (contentType) headers["Content-Type"] = contentType;
   if (accept) headers.Accept = accept;
   const resolvedToken = explicitToken === null ? null : (explicitToken ?? getBearerAccessToken());
@@ -1206,8 +1219,18 @@ export async function fetchWithRetry(
       })()
     : init;
 
+  // Every backend request must bypass the ngrok browser warning page.
+  // An existing caller header is kept; all other headers are left untouched.
+  const baseInit: RequestInit | undefined = (() => {
+    if (!isBackendApiRequest(input)) return authenticatedInit;
+    const existing = new Headers(authenticatedInit?.headers);
+    if (existing.has(NGROK_SKIP_WARNING_HEADER)) return authenticatedInit;
+    existing.set(NGROK_SKIP_WARNING_HEADER, "true");
+    return { ...authenticatedInit, headers: existing };
+  })();
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const requestInit = attempt === 1 ? authenticatedInit : cloneRequestInit(authenticatedInit);
+    const requestInit = attempt === 1 ? baseInit : cloneRequestInit(baseInit);
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), API_REQUEST_TIMEOUT_MS);
