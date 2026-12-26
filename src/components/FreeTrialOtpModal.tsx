@@ -12,7 +12,7 @@ import {
   persistPlanMode,
   persistAccessTokenSession,
   setFaceVerifiedForToken,
-  clearWorkspaceClientState,
+  clearAuthSession,
   type AuthSession,
   type VerifiedAccount,
 } from "../lib/api";
@@ -67,8 +67,8 @@ export function FreeTrialOtpModal({ open, onClose, onVerified }: FreeTrialOtpMod
 
   const activateSession = useCallback(
     (token: string, accountEmail: string) => {
+      clearAuthSession();
       persistPlanMode("free_trial");
-      clearWorkspaceClientState();
       const session = persistAccessTokenSession(token, {
         companyId: "free_trial",
         companyName: "Free Trial",
@@ -140,8 +140,8 @@ export function FreeTrialOtpModal({ open, onClose, onVerified }: FreeTrialOtpMod
       setError("");
       setIsLoading(true);
       try {
+        clearAuthSession();
         persistPlanMode("free_trial");
-        clearWorkspaceClientState();
         await getDeviceFingerprint();
 
         const result = await verifyTrialOtp(email.trim(), otpCode);

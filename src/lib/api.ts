@@ -44,7 +44,6 @@ function isBackendApiRequest(input: RequestInfo | URL): boolean {
 
 export const API_BASE = getApiBaseUrl();
 
-const MASTER_KEY = import.meta.env.VITE_MASTER_KEY?.trim() || "";
 
 export const DOCUMENTS_API = buildApiUrl("/api/documents");
 export const FOLDERS_API = buildApiUrl("/api/folders");
@@ -314,9 +313,6 @@ export async function buildClientHeaders({
     if (resolvedToken) headers.Authorization = `Bearer ${resolvedToken}`;
     const effectivePlanMode: PlanMode = resolvedToken === "trial_guest" ? "free_trial" : planMode;
     headers["x-plan-mode"] = effectivePlanMode;
-  }
-  if (MASTER_KEY) {
-    headers["x-master-key"] = MASTER_KEY;
   }
   return headers;
 }
@@ -996,6 +992,17 @@ export function clearAuthSession(): void {
   });
   sessionStorage.removeItem(FACE_VERIFIED_KEY);
   clearTrialEmail();
+  clearAdminToken();
+  try {
+    localStorage.removeItem(VERIFIED_EMAILS_KEY);
+  } catch {
+    /* ignore */
+  }
+  try {
+    localStorage.removeItem(PLAN_MODE_STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
   clearWorkspaceClientState();
 }
 

@@ -794,6 +794,17 @@ function ChatPage() {
         return;
       }
 
+      if (res.status === 429) {
+        const retry = res.headers.get("Retry-After");
+        showAssistantError(
+          retry
+            ? t("tooManyAttempts", { time: `${retry}s` })
+            : t("tooManyAttempts", { time: "a moment" }),
+        );
+        await refreshUsageCounters();
+        return;
+      }
+
       if (!res.ok) {
         const errBody = await res.text().catch(() => "");
         let detail = `Request failed (${res.status})`;
@@ -932,6 +943,24 @@ function ChatPage() {
     const uploadGeneration = ++uploadGenerationRef.current;
 
     try {
+      const ALLOWED_UPLOAD_EXTENSIONS = [
+        ".pdf",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".doc",
+        ".docx",
+        ".txt",
+      ];
+      const lowerUploadName = file.name.toLowerCase();
+      const uploadExt = lowerUploadName.slice(lowerUploadName.lastIndexOf("."));
+      if (!ALLOWED_UPLOAD_EXTENSIONS.includes(uploadExt)) {
+        toast.error("Unsupported file type. Allowed: PDF, PNG, JPG, DOC, DOCX, TXT.", {
+          duration: 5000,
+        });
+        return;
+      }
+
       const MAX_TRIAL_FILE_SIZE = 5 * 1024 * 1024;
       if (planMode === "free_trial" && !isAdminMode && file.size > MAX_TRIAL_FILE_SIZE) {
         toast.error("Free Trial limit: Maximum file size is 5MB.", { duration: 5000 });
@@ -1660,6 +1689,7 @@ function ChatPage() {
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
                   <input
                     value={input}
+                    maxLength={8000}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSend()}
                     placeholder={

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import {
   API_BASE,
   buildClientHeaders,
-  clearWorkspaceClientState,
+  clearAuthSession,
   fetchWithRetry,
   isBackendUnreachableError,
   BACKEND_UNREACHABLE_MESSAGE,
@@ -115,7 +115,7 @@ function LoginPage() {
 
     try {
       persistPlanMode("premium");
-      clearWorkspaceClientState();
+      clearAuthSession();
 
       const payload = { username, password };
 
