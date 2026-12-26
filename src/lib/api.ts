@@ -994,11 +994,6 @@ export function clearAuthSession(): void {
   clearTrialEmail();
   clearAdminToken();
   try {
-    localStorage.removeItem(VERIFIED_EMAILS_KEY);
-  } catch {
-    /* ignore */
-  }
-  try {
     localStorage.removeItem(PLAN_MODE_STORAGE_KEY);
   } catch {
     /* ignore */

@@ -182,8 +182,15 @@ function LoginPage() {
     setOtpModalOpen(true);
   };
 
-  const handleTrialVerified = (_session: AuthSession) => {
+  const handleTrialVerified = (session: AuthSession) => {
     setOtpModalOpen(false);
+    // Sync AuthContext with the freshly issued trial access token before navigating
+    // so /chat does not see a stale null session and bounce back to "/".
+    try {
+      completeFaceVerification(session.accessToken ?? session.token);
+    } catch {
+      /* ignore */
+    }
     void navigate({ to: "/chat" });
   };
 

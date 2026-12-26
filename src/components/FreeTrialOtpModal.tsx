@@ -140,8 +140,6 @@ export function FreeTrialOtpModal({ open, onClose, onVerified }: FreeTrialOtpMod
       setError("");
       setIsLoading(true);
       try {
-        clearAuthSession();
-        persistPlanMode("free_trial");
         await getDeviceFingerprint();
 
         const result = await verifyTrialOtp(email.trim(), otpCode);
@@ -150,6 +148,11 @@ export function FreeTrialOtpModal({ open, onClose, onVerified }: FreeTrialOtpMod
           throw new Error(t("otpVerifyFailed"));
         }
 
+        // Clear the previous active session AFTER successful verification so
+        // there is no transient token-less window during the network call.
+        // Saved accounts (VERIFIED_EMAILS_KEY) are intentionally preserved.
+        clearAuthSession();
+        persistPlanMode("free_trial");
         saveVerifiedAccount(email.trim(), trialToken);
         const session = persistAccessTokenSession(trialToken, {
           companyId: "free_trial",
