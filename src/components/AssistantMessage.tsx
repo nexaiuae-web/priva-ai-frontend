@@ -180,6 +180,14 @@ function prepareAssistantMarkdown(source: string): string {
   return processed;
 }
 
+/** Middle-truncate very long filenames, keeping prefix and suffix (e.g. "(7).pdf"). */
+function middleTruncateFilename(name: string, max = 44): string {
+  if (name.length <= max) return name;
+  const tail = 16;
+  const head = max - tail - 1;
+  return `${name.slice(0, head)}…${name.slice(-tail)}`;
+}
+
 const INLINE_ISOLATE = { unicodeBidi: "isolate" as const };
 
 const PARAGRAPH_CLASSES =
@@ -354,7 +362,9 @@ export function AssistantMessage({
             {sourcesLabel}
           </p>
           <ul className="flex flex-row flex-wrap gap-1.5" dir="auto">
-            {badges.map((badge, index) => (
+            {badges.map((badge, index) => {
+              const fullName = badge.filename || badge.label;
+              return (
               <li
                 key={`${badge.label}|${badge.page ?? ""}|${index}`}
                 className="min-w-0 max-w-full"
@@ -362,13 +372,13 @@ export function AssistantMessage({
                 <span
                   className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#00E699]/15 bg-[#02140F]/70 px-2.5 py-1 text-[11px] font-medium text-[#A3B8B0] backdrop-blur-sm"
                   title={
-                    badge.page ? `${badge.label} — ${badge.page}` : badge.label
+                    badge.page ? `${fullName} — ${badge.page}` : fullName
                   }
                   dir="auto"
                   style={INLINE_ISOLATE}
                 >
                   <span className="truncate whitespace-nowrap">
-                    {badge.label}
+                    {middleTruncateFilename(fullName)}
                   </span>
                   {badge.page ? (
                     <span
@@ -380,7 +390,8 @@ export function AssistantMessage({
                   ) : null}
                 </span>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </div>
       ) : null}

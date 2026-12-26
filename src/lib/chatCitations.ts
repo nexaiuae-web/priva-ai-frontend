@@ -6,6 +6,8 @@ export interface ChatSourceRef {
 
 export interface ParsedCitation {
   label: string;
+  /** Full display filename (display-only; `label` stays the key value) */
+  filename?: string;
   page?: string;
 }
 
@@ -49,6 +51,18 @@ export function extractSourceFilenamesFromText(text: string): string[] {
   return out;
 }
 
+function extractDisplayFilename(line: string): string | null {
+  const fileMatch = line.match(/file:\s*([^|\n]+)/i);
+  const candidate = normalizeFilename(
+    fileMatch?.[1] ?? line.split("|")[0] ?? line,
+  );
+  if (!candidate) return null;
+  const bare = candidate.match(
+    /^(.*?\.(?:pdf|jpe?g|png|webp|gif|bmp|tiff?|docx?|txt|md))/i,
+  );
+  return bare?.[1] ? normalizeFilename(bare[1]) : null;
+}
+
 function parseCitationString(raw: string): ParsedCitation | null {
   const cleaned = raw.trim();
   if (!cleaned) return null;
@@ -56,11 +70,14 @@ function parseCitationString(raw: string): ParsedCitation | null {
   const label =
     filename || normalizeFilename(cleaned.split("|")[0] ?? cleaned);
   if (!label) return null;
+  const fullFilename = extractDisplayFilename(cleaned) ?? label;
   const pageMatch = cleaned.match(
     /(?:page\/section|page|section|chunk)\s*[:#]?\s*([^\n|,;]+)/i,
   );
   const page = pageMatch?.[1]?.trim();
-  return page ? { label, page } : { label };
+  return page
+    ? { label, filename: fullFilename, page }
+    : { label, filename: fullFilename };
 }
 
 export function citationFromValue(value: unknown): ParsedCitation | null {
@@ -95,7 +112,10 @@ export function citationFromValue(value: unknown): ParsedCitation | null {
   let page = parsed.page;
   if (typeof pageRaw === "string" && pageRaw.trim()) page = pageRaw.trim();
   else if (typeof pageRaw === "number") page = String(pageRaw);
-  return page ? { label: parsed.label, page } : { label: parsed.label };
+  const fullFilename = parsed.filename ?? parsed.label;
+  return page
+    ? { label: parsed.label, filename: fullFilename, page }
+    : { label: parsed.label, filename: fullFilename };
 }
 
 function uniqueCitations(citations: ParsedCitation[]): ParsedCitation[] {
