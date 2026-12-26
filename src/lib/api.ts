@@ -593,7 +593,8 @@ export const VERIFIED_EMAILS_KEY = "priva_verified_emails";
 
 export interface VerifiedAccount {
   email: string;
-  token: string;
+  label?: string;
+  addedAt?: number;
 }
 
 export function loadVerifiedAccounts(): VerifiedAccount[] {
@@ -603,24 +604,50 @@ export function loadVerifiedAccounts(): VerifiedAccount[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (a): a is VerifiedAccount =>
-        typeof a === "object" &&
-        a !== null &&
-        typeof (a as Record<string, unknown>).email === "string" &&
-        typeof (a as Record<string, unknown>).token === "string",
-    );
+    // Strip any legacy token/credential fields: this key stores display
+    // metadata only. Rewrite storage so no secrets persist.
+    const cleaned: VerifiedAccount[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed) {
+      if (typeof item !== "object" || item === null) continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.email !== "string" || !rec.email.trim()) continue;
+      const email = rec.email.trim();
+      const key = email.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const entry: VerifiedAccount = { email };
+      if (typeof rec.label === "string" && rec.label.trim()) {
+        entry.label = rec.label.trim();
+      }
+      if (typeof rec.addedAt === "number" && Number.isFinite(rec.addedAt)) {
+        entry.addedAt = rec.addedAt;
+      }
+      cleaned.push(entry);
+    }
+    localStorage.setItem(VERIFIED_EMAILS_KEY, JSON.stringify(cleaned));
+    return cleaned;
   } catch {
     return [];
   }
 }
 
-export function saveVerifiedAccount(email: string, token: string): VerifiedAccount[] {
+export function saveVerifiedAccount(
+  email: string,
+  options?: { label?: string; addedAt?: number },
+): VerifiedAccount[] {
   if (!canUseWebStorage()) return [];
+  const trimmed = email.trim();
+  if (!trimmed) return loadVerifiedAccounts();
   const accounts = loadVerifiedAccounts().filter(
-    (a) => a.email.toLowerCase() !== email.toLowerCase(),
+    (a) => a.email.toLowerCase() !== trimmed.toLowerCase(),
   );
-  accounts.unshift({ email, token });
+  const entry: VerifiedAccount = {
+    email: trimmed,
+    addedAt: options?.addedAt ?? Date.now(),
+  };
+  if (options?.label?.trim()) entry.label = options.label.trim();
+  accounts.unshift(entry);
   localStorage.setItem(VERIFIED_EMAILS_KEY, JSON.stringify(accounts));
   return accounts;
 }

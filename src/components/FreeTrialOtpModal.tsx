@@ -65,33 +65,40 @@ export function FreeTrialOtpModal({ open, onClose, onVerified }: FreeTrialOtpMod
     otpInputRefs.current[next]?.focus();
   }, []);
 
-  const activateSession = useCallback(
-    (token: string, accountEmail: string) => {
-      clearAuthSession();
-      persistPlanMode("free_trial");
-      const session = persistAccessTokenSession(token, {
-        companyId: "free_trial",
-        companyName: "Free Trial",
-        username: accountEmail.split("@")[0],
-      });
-      setFaceVerifiedForToken(token);
-      persistTrialEmail(accountEmail);
-      onVerified(session);
-    },
-    [onVerified],
-  );
-
-  const handleContinueAs = useCallback(
-    async (account: VerifiedAccount) => {
+  const startOtpForEmail = useCallback(
+    async (targetEmail: string) => {
       setError("");
       setIsLoading(true);
       try {
-        activateSession(account.token, account.email);
+        const result = await sendTrialOtp(targetEmail);
+        if (result.retry_after && result.retry_after > 0) {
+          setCooldown(result.retry_after);
+        } else {
+          setCooldown(60);
+        }
+        setStep("otp");
+        window.setTimeout(() => focusOtpInput(0), 50);
+      } catch (err) {
+        if (isBackendUnreachableError(err)) {
+          setError(t("otpBackendUnreachable"));
+        } else {
+          setError((err as Error).message || t("otpSendFailed"));
+        }
       } finally {
         setIsLoading(false);
       }
     },
-    [activateSession],
+    [t, focusOtpInput],
+  );
+
+  const handleContinueAs = useCallback(
+    async (account: VerifiedAccount) => {
+      // Saved accounts store display metadata only. Re-authenticate the selected
+      // email with a fresh OTP; never reuse a stored bearer token.
+      setEmail(account.email);
+      await startOtpForEmail(account.email);
+    },
+    [startOtpForEmail],
   );
 
   const handleRemoveAccount = useCallback((e: React.MouseEvent, emailToRemove: string) => {
@@ -111,28 +118,9 @@ export function FreeTrialOtpModal({ open, onClose, onVerified }: FreeTrialOtpMod
         return;
       }
 
-      setError("");
-      setIsLoading(true);
-      try {
-        const result = await sendTrialOtp(trimmed);
-        if (result.retry_after && result.retry_after > 0) {
-          setCooldown(result.retry_after);
-        } else {
-          setCooldown(60);
-        }
-        setStep("otp");
-        window.setTimeout(() => focusOtpInput(0), 50);
-      } catch (err) {
-        if (isBackendUnreachableError(err)) {
-          setError(t("otpBackendUnreachable"));
-        } else {
-          setError((err as Error).message || t("otpSendFailed"));
-        }
-      } finally {
-        setIsLoading(false);
-      }
+      await startOtpForEmail(trimmed);
     },
-    [email, t, focusOtpInput],
+    [email, startOtpForEmail],
   );
 
   const handleVerifyOtp = useCallback(
@@ -153,7 +141,7 @@ export function FreeTrialOtpModal({ open, onClose, onVerified }: FreeTrialOtpMod
         // Saved accounts (VERIFIED_EMAILS_KEY) are intentionally preserved.
         clearAuthSession();
         persistPlanMode("free_trial");
-        saveVerifiedAccount(email.trim(), trialToken);
+        saveVerifiedAccount(email.trim());
         const session = persistAccessTokenSession(trialToken, {
           companyId: "free_trial",
           companyName: "Free Trial",
