@@ -173,6 +173,8 @@ export type QuestionUsageSnapshot = {
   storageUsedBytes?: number;
   /** Storage limit (bytes), when reported by `/api/documents/storage`. */
   storageLimitBytes?: number;
+  /** True when the storage quota is unlimited. */
+  storageUnlimited?: boolean;
 };
 
 export async function fetchQuestionUsageSnapshot({
@@ -234,6 +236,7 @@ export async function fetchQuestionUsageSnapshot({
       ),
       storageUsedBytes,
       storageLimitBytes,
+      storageUnlimited: unlimited,
     };
   } catch {
     return null;

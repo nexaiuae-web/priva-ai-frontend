@@ -172,7 +172,9 @@ function ChatPage() {
     ? t("admin")
     : planMode === "free_trial"
       ? t("freeTrial")
-      : (auth?.companyName ?? companyId);
+      : auth?.companyName && auth.companyName !== companyId
+        ? `${auth.companyName} (#${companyId})`
+        : companyId;
 
   const showStorageQuotaToast = useCallback(() => {
     toast.error(getStorageQuotaExceededMessage(locale), { duration: 6000 });
@@ -1404,7 +1406,11 @@ function ChatPage() {
                 limit: questionUsage.limit,
               })}
             </p>
-            {questionUsage.storageLimitBytes && questionUsage.storageLimitBytes > 0 ? (
+            {questionUsage.storageUnlimited ? (
+              <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
+                {t("storage")} {((questionUsage.storageUsedBytes ?? 0) / (1024 * 1024)).toFixed(1)}MB / {t("unlimited")}
+              </p>
+            ) : questionUsage.storageLimitBytes && questionUsage.storageLimitBytes > 0 ? (
               <>
                 <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
                   {t("storage")} {((questionUsage.storageUsedBytes ?? 0) / (1024 * 1024)).toFixed(1)}MB/
