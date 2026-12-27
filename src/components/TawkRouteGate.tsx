@@ -60,6 +60,8 @@ export function TawkRouteGate() {
   const { pathname } = useLocation();
 
   useEffect(() => {
+    if (import.meta.env.VITE_ENABLE_TAWK !== "true") return;
+
     const visible = isTawkAllowedPath(pathname);
 
     ensureTawkScriptLoaded(() => {
@@ -69,5 +71,6 @@ export function TawkRouteGate() {
     setTawkVisibility(visible);
   }, [pathname]);
 
+  if (import.meta.env.VITE_ENABLE_TAWK !== "true") return null;
   return null;
 }

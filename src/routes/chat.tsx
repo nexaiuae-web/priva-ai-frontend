@@ -1516,7 +1516,7 @@ function ChatPage() {
             mobileNavOpen ? "translate-x-0" : "-translate-x-full"
           }`}
           style={{ background: "rgba(4, 28, 21, 0.95)" }}
-          aria-hidden={!mobileNavOpen}
+          inert={!mobileNavOpen}
         >
           <div className="flex shrink-0 items-center justify-between border-b border-[#00E699]/10 px-4 py-3">
             <p className="text-sm font-semibold text-white">{t("navigation")}</p>
