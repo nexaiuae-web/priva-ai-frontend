@@ -46,6 +46,7 @@ import {
   handleUnauthorizedChatResponse,
   isBackendUnreachableError,
   loadAuthSession,
+  refreshAuthCompanyMetadata,
   normalizeDocuments,
   type PlanMode,
   loadPlanMode,
@@ -169,12 +170,17 @@ function ChatPage() {
   // Authorization header is always populated for company/workspace chats.
   const token = auth?.token ?? auth?.accessToken ?? contextAccessToken ?? getBearerAccessToken() ?? null;
   const companyId = auth?.companyId ?? "default";
+  const storedCompanyName = (auth?.companyName || "").trim();
+  const hasCompanyName =
+    Boolean(storedCompanyName) &&
+    storedCompanyName.toLowerCase() !== "default" &&
+    storedCompanyName !== companyId;
   const companyLabel = isAdminMode
     ? t("admin")
     : planMode === "free_trial"
       ? t("freeTrial")
-      : auth?.companyName && auth.companyName !== companyId
-        ? `${auth.companyName} (#${companyId})`
+      : hasCompanyName
+        ? `${storedCompanyName} (#${companyId})`
         : companyId;
 
   const showStorageQuotaToast = useCallback(() => {
@@ -261,7 +267,18 @@ function ChatPage() {
         await getDeviceFingerprint();
       }
       if (controller.signal.aborted) return;
-      setAuth(session);
+      let hydratedSession = session;
+      const sessionToken = session?.token ?? session?.accessToken ?? getBearerAccessToken();
+      if (sessionToken && sessionToken !== "trial_guest") {
+        try {
+          const refreshed = await refreshAuthCompanyMetadata(sessionToken, loadPlanMode());
+          if (refreshed) hydratedSession = refreshed;
+        } catch {
+          /* ignore */
+        }
+      }
+      if (controller.signal.aborted) return;
+      setAuth(hydratedSession);
       const initialLocale = resolveAppLocale();
       setLocale(initialLocale);
       setStoredLocale(initialLocale);

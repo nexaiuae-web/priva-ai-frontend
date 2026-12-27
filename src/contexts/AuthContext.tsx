@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -16,6 +17,7 @@ import {
   loadPlanMode,
   persistAccessTokenSession,
   persistAuthSession,
+  refreshAuthCompanyMetadata,
   setFaceVerifiedForToken,
 } from "../lib/api";
 
@@ -37,6 +39,8 @@ export type AuthContextValue = {
   clearAuth: () => void;
   /** Re-read tokens from storage into React state. */
   refreshFromStorage: () => void;
+  /** Refresh company/user metadata from `/api/auth/me` when a token exists. */
+  refreshCompanyMetadata: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -47,6 +51,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshFromStorage = useCallback(() => {
     setSession(loadAuthSession());
   }, []);
+
+  const refreshCompanyMetadata = useCallback(async () => {
+    const token =
+      session?.token ?? session?.accessToken ?? getAccessToken() ?? getPreAuthToken();
+    if (!token || token === "trial_guest") return;
+    try {
+      const updated = await refreshAuthCompanyMetadata(token, loadPlanMode());
+      if (updated) setSession(updated);
+    } catch {
+      /* ignore */
+    }
+  }, [session]);
 
   const persistLogin = useCallback((loginPayload: unknown, username: string) => {
     const next = persistAuthSession(loginPayload, username);
@@ -66,6 +82,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
   }, []);
 
+  useEffect(() => {
+    void refreshCompanyMetadata();
+    // Run once on mount when a session token is present.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const value = useMemo<AuthContextValue>(() => {
     const preAuthToken = session?.preAuthToken ?? getPreAuthToken();
     const accessToken = session?.accessToken ?? getAccessToken();
@@ -82,6 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       completeFaceVerification,
       clearAuth,
       refreshFromStorage,
+      refreshCompanyMetadata,
     };
   }, [session, persistLogin, completeFaceVerification, clearAuth, refreshFromStorage]);
 

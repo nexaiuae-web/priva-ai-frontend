@@ -739,6 +739,155 @@ function readString(...values: unknown[]): string {
   return "";
 }
 
+/** Collect company/tenant/organization-like nested objects from an auth payload. */
+function collectCompanyLikeObjects(...records: Record<string, unknown>[]): Record<string, unknown>[] {
+  const result: Record<string, unknown>[] = [];
+  const keys = [
+    "company",
+    "tenant",
+    "active_company",
+    "activeCompany",
+    "organization",
+    "organisation",
+    "active_tenant",
+    "activeTenant",
+  ];
+  for (const record of records) {
+    for (const key of keys) {
+      const nested = asRecord(record[key]);
+      if (nested) result.push(nested);
+    }
+  }
+  return result;
+}
+
+/** Extract company id/name/username from an auth-like payload (login or /api/auth/me). */
+export function extractAuthCompanyMeta(payload: unknown): {
+  companyId?: string;
+  companyName?: string;
+  username?: string;
+} {
+  if (!payload || typeof payload !== "object") return {};
+  const body = payload as Record<string, unknown>;
+  const nestedUser = asRecord(body.user) ?? {};
+  const nestedProfile = asRecord(body.profile) ?? {};
+  const nestedAccount = asRecord(body.account) ?? {};
+  const jwtPayload =
+    readString(body.pre_auth_token, body.preAuthToken, body.access_token, body.accessToken, body.token, body.jwt) ||
+    readString(body.jwt);
+  const jwt = jwtPayload ? decodeJwtPayload(jwtPayload) : {};
+  const records = [body, nestedUser, nestedProfile, nestedAccount, jwt];
+  const companyLike = collectCompanyLikeObjects(...records);
+
+  let companyId = readString(
+    body.company_id,
+    body.companyId,
+    body.active_company_id,
+    body.activeCompanyId,
+    body.tenant_id,
+    body.tenantId,
+    body.tenant,
+    body.organization_id,
+    body.organizationId,
+    nestedUser.company_id,
+    nestedUser.companyId,
+    nestedUser.active_company_id,
+    nestedUser.activeCompanyId,
+    nestedUser.tenant_id,
+    nestedUser.tenantId,
+    nestedUser.tenant,
+    nestedProfile.company_id,
+    nestedProfile.companyId,
+    nestedProfile.tenant_id,
+    nestedProfile.tenantId,
+    jwt.company_id,
+    jwt.companyId,
+    jwt.active_company_id,
+    jwt.activeCompanyId,
+    jwt.tenant_id,
+    jwt.tenantId,
+    jwt.tenant,
+  );
+  if (!companyId) {
+    for (const obj of companyLike) {
+      companyId = readString(
+        obj.id,
+        obj.company_id,
+        obj.companyId,
+        obj.active_company_id,
+        obj.activeCompanyId,
+        obj.tenant_id,
+        obj.tenantId,
+        obj.tenant,
+        obj.organization_id,
+        obj.organizationId,
+      );
+      if (companyId) break;
+    }
+  }
+
+  let companyName = readString(
+    body.company_name,
+    body.companyName,
+    body.active_company_name,
+    body.activeCompanyName,
+    body.tenant_name,
+    body.tenantName,
+    body.organization_name,
+    body.organizationName,
+    nestedUser.company_name,
+    nestedUser.companyName,
+    nestedUser.active_company_name,
+    nestedUser.activeCompanyName,
+    nestedUser.tenant_name,
+    nestedUser.tenantName,
+    nestedProfile.company_name,
+    nestedProfile.companyName,
+    jwt.company_name,
+    jwt.companyName,
+    jwt.active_company_name,
+    jwt.activeCompanyName,
+    jwt.tenant_name,
+    jwt.tenantName,
+  );
+  if (!companyName) {
+    for (const obj of companyLike) {
+      companyName = readString(
+        obj.name,
+        obj.company_name,
+        obj.companyName,
+        obj.active_company_name,
+        obj.activeCompanyName,
+        obj.tenant_name,
+        obj.tenantName,
+        obj.organization_name,
+        obj.organizationName,
+        obj.title,
+      );
+      if (companyName) break;
+    }
+  }
+
+  const username = readString(
+    body.username,
+    body.user_name,
+    body.userName,
+    nestedUser.username,
+    nestedUser.user_name,
+    nestedUser.userName,
+    nestedProfile.username,
+    nestedAccount.username,
+    jwt.username,
+    jwt.preferred_username,
+  );
+
+  return {
+    companyId: companyId || undefined,
+    companyName: companyName || undefined,
+    username: username || undefined,
+  };
+}
+
 function isGuestToken(token: string): boolean {
   return token === "trial_guest";
 }
@@ -866,34 +1015,40 @@ export function persistAuthSession(loginPayload: unknown, username: string): Aut
   const probeToken = preAuthFromBody || accessFromBody || legacyToken;
   const jwt = probeToken ? decodeJwtPayload(probeToken) : {};
 
-  const companyId = readString(
-    body.company_id,
-    body.companyId,
-    body.tenant_id,
-    body.tenantId,
-    body.tenant,
-    nestedUser.company_id,
-    nestedUser.companyId,
-    nestedUser.tenant_id,
-    jwt.company_id,
-    jwt.companyId,
-    jwt.tenant_id,
-    jwt.tenantId,
-    jwt.tenant,
-    jwt.sub,
-  );
+  const extracted = extractAuthCompanyMeta(loginPayload);
+  const companyId =
+    extracted.companyId ||
+    readString(
+      body.company_id,
+      body.companyId,
+      body.tenant_id,
+      body.tenantId,
+      body.tenant,
+      nestedUser.company_id,
+      nestedUser.companyId,
+      nestedUser.tenant_id,
+      jwt.company_id,
+      jwt.companyId,
+      jwt.tenant_id,
+      jwt.tenantId,
+      jwt.tenant,
+      jwt.sub,
+    );
 
-  const companyName = readString(
-    body.company_name,
-    body.companyName,
-    nestedUser.company_name,
-    nestedUser.companyName,
-    jwt.company_name,
-    jwt.companyName,
-    companyId,
-  );
+  const companyName =
+    extracted.companyName ||
+    readString(
+      body.company_name,
+      body.companyName,
+      nestedUser.company_name,
+      nestedUser.companyName,
+      jwt.company_name,
+      jwt.companyName,
+      companyId,
+    );
 
-  const resolvedUsername = readString(body.username, nestedUser.username, username) || username;
+  const resolvedUsername =
+    extracted.username || readString(body.username, nestedUser.username, username) || username;
 
   const meta = {
     companyId: companyId || "default",
@@ -1046,6 +1201,72 @@ export function loadAuthSession(): AuthSession | null {
   }
 
   return null;
+}
+
+/**
+ * Fetch the authenticated user's metadata from `GET /api/auth/me`.
+ * Returns the parsed JSON body, or null when unavailable/failed.
+ */
+export async function fetchAuthMe(
+  token: string,
+  planMode: PlanMode = "premium",
+): Promise<Record<string, unknown> | null> {
+  if (!token || token === "trial_guest") return null;
+  try {
+    const headers = await buildClientHeaders({
+      token,
+      planMode,
+      accept: "application/json",
+    });
+    const res = await fetchWithRetry(
+      buildApiUrl("/api/auth/me"),
+      { headers },
+      { notify: false },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as unknown;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    return data as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refresh the locally stored company/user metadata using `GET /api/auth/me`.
+ * Returns the updated session when metadata was applied, otherwise null.
+ */
+export async function refreshAuthCompanyMetadata(
+  token: string,
+  planMode: PlanMode = "premium",
+): Promise<AuthSession | null> {
+  const me = await fetchAuthMe(token, planMode);
+  if (!me) return null;
+  const extracted = extractAuthCompanyMeta(me);
+  if (!extracted.companyId && !extracted.companyName && !extracted.username) {
+    return null;
+  }
+  if (!canUseWebStorage()) return null;
+
+  const existingCompanyId =
+    localStorage.getItem(AUTH_STORAGE_KEYS.companyId) || "default";
+  const existingCompanyName =
+    localStorage.getItem(AUTH_STORAGE_KEYS.companyName) ||
+    localStorage.getItem(AUTH_STORAGE_KEYS.legacyCompanyName) ||
+    existingCompanyId;
+  const existingUsername = localStorage.getItem(AUTH_STORAGE_KEYS.user) || "User";
+
+  const nextCompanyId = extracted.companyId || existingCompanyId || "default";
+  const nextCompanyName =
+    extracted.companyName || existingCompanyName || nextCompanyId || "default";
+  const nextUsername = extracted.username || existingUsername || "User";
+
+  localStorage.setItem(AUTH_STORAGE_KEYS.companyId, nextCompanyId);
+  localStorage.setItem(AUTH_STORAGE_KEYS.companyName, nextCompanyName);
+  localStorage.setItem(AUTH_STORAGE_KEYS.user, nextUsername);
+  localStorage.setItem(AUTH_STORAGE_KEYS.legacyCompanyName, nextCompanyName);
+
+  return loadAuthSession();
 }
 
 export function clearAuthSession(): void {

@@ -10,6 +10,7 @@ import {
   isBackendUnreachableError,
   BACKEND_UNREACHABLE_MESSAGE,
   persistPlanMode,
+  refreshAuthCompanyMetadata,
   type AuthSession,
 } from "../lib/api";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
@@ -144,6 +145,11 @@ function LoginPage() {
           localStorage.setItem("access_token", loginAccessToken);
           localStorage.setItem("token", loginAccessToken);
           localStorage.setItem("priva_access_token", loginAccessToken);
+          try {
+            await refreshAuthCompanyMetadata(loginAccessToken, "premium");
+          } catch {
+            /* ignore */
+          }
         }
         navigate({ to: "/chat" });
         return;
