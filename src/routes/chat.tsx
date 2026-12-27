@@ -57,6 +57,7 @@ import {
   getStorageQuotaExceededMessage,
   resolveUploadErrorMessage,
   QUESTION_QUOTA_EXCEEDED_MESSAGE,
+  STORAGE_LIMIT_MESSAGE,
   TRIAL_LIMIT_MESSAGE,
   wouldExceedStorageQuota,
   fetchAdminVerify,
@@ -798,10 +799,29 @@ function ChatPage() {
 
       if (res.status === 429) {
         const retry = res.headers.get("Retry-After");
+        let backendMessage = "";
+        let backendCode = "";
+        try {
+          const parsed = (await res.clone().json()) as {
+            message?: string;
+            error?: string;
+            code?: string;
+          };
+          backendMessage = parsed.message || parsed.error || "";
+          backendCode = parsed.code || parsed.error || "";
+        } catch {
+          // Ignore non-JSON 429 responses and fall back to the generic message.
+        }
+        const quotaMessage =
+          backendCode === "QUESTION_QUOTA_EXCEEDED" ||
+          /quota/i.test(backendMessage)
+            ? backendMessage || QUESTION_QUOTA_EXCEEDED_MESSAGE
+            : "";
         showAssistantError(
-          retry
-            ? t("tooManyAttempts", { time: `${retry}s` })
-            : t("tooManyAttempts", { time: "a moment" }),
+          quotaMessage ||
+            (retry
+              ? t("tooManyAttempts", { time: `${retry}s` })
+              : backendMessage || t("tooManyAttempts", { time: "a moment" })),
         );
         await refreshUsageCounters();
         return;
@@ -835,6 +855,9 @@ function ChatPage() {
         }
         if (code === "QUESTION_QUOTA_EXCEEDED") {
           detail = QUESTION_QUOTA_EXCEEDED_MESSAGE;
+        }
+        if (res.status === 413 || /storage|quota|limit exceeded/i.test(code)) {
+          detail = detail || STORAGE_LIMIT_MESSAGE;
         }
         showAssistantError(detail);
         await refreshUsageCounters();

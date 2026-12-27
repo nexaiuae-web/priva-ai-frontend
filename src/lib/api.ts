@@ -215,16 +215,23 @@ export async function fetchQuestionUsageSnapshot({
         ? toFiniteNumber(limitMbRaw, 0) * 1024 * 1024
         : toFiniteNumber(limitBytesRaw, 0);
 
-    // Admins may receive unlimited: true or a null limit; treat as no cap.
-    const unlimited =
-      data.unlimited === true ||
+    // Only an explicit backend `unlimited: true` marks storage as unlimited.
+    // A null limit still means "no cap" for byte math, but is not reported as
+    // an unlimited plan.
+    const explicitUnlimited = data.unlimited === true;
+    const noCap =
+      explicitUnlimited ||
       limitBytesRaw === null ||
       limitMbRaw === null;
-    if (unlimited) storageLimitBytes = 0;
+    if (noCap) storageLimitBytes = 0;
 
-    const limit = Number(data.monthly_question_limit);
-    const used = Number(data.current_month_question_count);
-    const resolvedLimit = Number.isFinite(limit) && limit >= 1 ? limit : 0;
+    const limit = Number(
+      data.questions_limit ?? data.monthly_question_limit,
+    );
+    const used = Number(
+      data.questions_used ?? data.current_month_question_count,
+    );
+    const resolvedLimit = Number.isFinite(limit) ? limit : 0;
     const resolvedUsed = Number.isFinite(used) ? used : 0;
     return {
       used: resolvedUsed,
@@ -236,7 +243,7 @@ export async function fetchQuestionUsageSnapshot({
       ),
       storageUsedBytes,
       storageLimitBytes,
-      storageUnlimited: unlimited,
+      storageUnlimited: explicitUnlimited,
     };
   } catch {
     return null;
