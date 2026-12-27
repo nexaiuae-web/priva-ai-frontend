@@ -180,8 +180,8 @@ function ChatPage() {
     : planMode === "free_trial"
       ? t("freeTrial")
       : hasCompanyName
-        ? `${storedCompanyName} (#${companyId})`
-        : companyId;
+        ? storedCompanyName
+        : "Workspace";
 
   const showStorageQuotaToast = useCallback(() => {
     toast.error(getStorageQuotaExceededMessage(locale), { duration: 6000 });
