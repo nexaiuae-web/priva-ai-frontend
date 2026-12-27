@@ -119,7 +119,7 @@ function LoginPage() {
 
       const payload = { username, password };
 
-      const res = await fetchWithRetry(`${API_BASE}/api/login`, {
+      const res = await fetchWithRetry(`${API_BASE}/api/auth/login`, {
         method: "POST",
         headers: await buildClientHeaders({
           token: null,
