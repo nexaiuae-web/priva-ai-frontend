@@ -189,24 +189,51 @@ export async function fetchQuestionUsageSnapshot({
   try {
     const headers = await buildClientHeaders({ token, planMode });
     const res = await fetchWithRetry(
-      buildApiUrl("/api/documents/storage"),
+      buildApiUrl("/api/storage/quota"),
       { headers },
       { notify: false },
     );
     if (!res.ok) return null;
     const data = (await res.json()) as Record<string, unknown>;
+
+    // Storage usage may be reported in bytes or megabytes; map both safely.
+    const usedBytesRaw =
+      data.used_bytes ?? data.usedBytes ?? data.storage_used_bytes;
+    const limitBytesRaw =
+      data.limit_bytes ?? data.limitBytes ?? data.storage_limit_bytes;
+    const usedMbRaw = data.used_mb ?? data.usedMb ?? data.storage_used_mb;
+    const limitMbRaw = data.limit_mb ?? data.limitMb ?? data.storage_limit_mb;
+
+    const storageUsedBytes =
+      usedMbRaw != null
+        ? toFiniteNumber(usedMbRaw, 0) * 1024 * 1024
+        : toFiniteNumber(usedBytesRaw, 0);
+    let storageLimitBytes =
+      limitMbRaw != null
+        ? toFiniteNumber(limitMbRaw, 0) * 1024 * 1024
+        : toFiniteNumber(limitBytesRaw, 0);
+
+    // Admins may receive unlimited: true or a null limit; treat as no cap.
+    const unlimited =
+      data.unlimited === true ||
+      limitBytesRaw === null ||
+      limitMbRaw === null;
+    if (unlimited) storageLimitBytes = 0;
+
     const limit = Number(data.monthly_question_limit);
     const used = Number(data.current_month_question_count);
-    if (!Number.isFinite(limit) || limit < 1) return null;
+    const resolvedLimit = Number.isFinite(limit) && limit >= 1 ? limit : 0;
+    const resolvedUsed = Number.isFinite(used) ? used : 0;
     return {
-      used: Number.isFinite(used) ? used : 0,
-      limit,
+      used: resolvedUsed,
+      limit: resolvedLimit,
       remaining: Math.max(
         0,
-        Number(data.remaining_questions) || Math.max(0, limit - (Number.isFinite(used) ? used : 0)),
+        Number(data.remaining_questions) ||
+          Math.max(0, resolvedLimit - resolvedUsed),
       ),
-      storageUsedBytes: toFiniteNumber(data.storage_used_bytes, 0),
-      storageLimitBytes: toFiniteNumber(data.storage_limit_bytes, DEFAULT_TRIAL_STORAGE_LIMIT_BYTES),
+      storageUsedBytes,
+      storageLimitBytes,
     };
   } catch {
     return null;
@@ -1431,22 +1458,32 @@ export interface FolderRecord {
 }
 
 export async function fetchFolders(token: string): Promise<FolderRecord[]> {
-  const headers = await buildClientHeaders({ token, planMode: loadPlanMode() });
-  const res = await fetchWithRetry(FOLDERS_API, {
-    headers,
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(
-      typeof body.error === "string" ? body.error : `Failed to load folders (${res.status})`,
-    );
+  // Priva-Server has no folders endpoint; fail quietly and fall back to an
+  // empty list so the console is not spammed and /api/documents keeps working.
+  try {
+    const headers = await buildClientHeaders({ token, planMode: loadPlanMode() });
+    const res = await fetchWithRetry(FOLDERS_API, {
+      headers,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return [];
+    }
+    const list = Array.isArray(body.folders)
+      ? body.folders
+      : Array.isArray(body)
+        ? body
+        : [];
+    return list.map((item: Record<string, unknown>) => ({
+      id: String(item.id ?? item._id ?? ""),
+      name: String(item.name ?? item.folder_name ?? "Untitled folder"),
+      createdAt: String(
+        item.created_at ?? item.createdAt ?? item.created ?? new Date().toISOString(),
+      ),
+    }));
+  } catch {
+    return [];
   }
-  const list = Array.isArray(body.folders) ? body.folders : [];
-  return list.map((item: Record<string, unknown>) => ({
-    id: String(item.id),
-    name: String(item.name ?? "Untitled folder"),
-    createdAt: String(item.created_at ?? item.createdAt ?? new Date().toISOString()),
-  }));
 }
 
 export async function createFolder(token: string, name: string): Promise<FolderRecord> {
