@@ -1458,6 +1458,11 @@ export interface FolderRecord {
 }
 
 export async function fetchFolders(token: string): Promise<FolderRecord[]> {
+  // Priva-Server has no folders route by default; keep the call disabled unless
+  // VITE_ENABLE_FOLDERS is explicitly set to "true".
+  if (import.meta.env.VITE_ENABLE_FOLDERS !== "true") {
+    return [];
+  }
   // Priva-Server has no folders endpoint; fail quietly and fall back to an
   // empty list so the console is not spammed and /api/documents keeps working.
   try {
