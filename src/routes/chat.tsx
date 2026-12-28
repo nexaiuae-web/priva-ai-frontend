@@ -440,7 +440,7 @@ function ChatPage() {
 
   useEffect(() => {
     if (!token) return;
-    if (isAdminMode) {
+    if (isAdminMode || planMode !== "free_trial") {
       setTrialStatus(null);
       return;
     }

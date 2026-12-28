@@ -1306,6 +1306,12 @@ export function handleUnauthorizedChatResponse(
         ? requestUrl.href
         : requestUrl.url;
 
+  // Trial-only endpoints are not part of the workspace session. A 401 from
+  // them must not clear a valid workspace session or redirect to login.
+  if (url.includes("/api/trial/")) {
+    return false;
+  }
+
   // Check if the URL is a chat endpoint
   const isChatUrl = url.includes("/api/chat");
 
