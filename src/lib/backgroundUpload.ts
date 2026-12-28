@@ -18,6 +18,8 @@ import type { UploadProgressState } from "./upload-sse";
 const PENDING_UPLOADS_KEY = "priva_pending_uploads";
 const POLL_INTERVAL_MS = 1500;
 const MAX_POLL_ATTEMPTS = 900;
+// Uploads can take longer over ngrok, especially for valid in-quota files.
+const UPLOAD_REQUEST_TIMEOUT_MS = 180_000;
 
 export interface BackgroundUploadAccepted {
   upload_id: string;
@@ -371,11 +373,15 @@ export async function uploadDocumentInBackground(
     total: 0,
   });
 
-  const res = await fetchWithRetry(DOCUMENTS_API, {
-    method: "POST",
-    headers: await buildClientHeaders({ token, planMode: loadPlanMode() }),
-    body: formData,
-  });
+  const res = await fetchWithRetry(
+    DOCUMENTS_API,
+    {
+      method: "POST",
+      headers: await buildClientHeaders({ token, planMode: loadPlanMode() }),
+      body: formData,
+    },
+    { timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS, maxAttempts: 1 },
+  );
 
   const raw = await res.text();
   let body: BackgroundUploadAccepted & { error?: string; message?: string } = {} as BackgroundUploadAccepted & { error?: string; message?: string };

@@ -1480,12 +1480,15 @@ export type FetchWithRetryOptions = {
   onRetry?: (nextAttempt: number) => void;
   /** Show global retry UI; defaults to true */
   notify?: boolean;
+  /** Per-request timeout in milliseconds; defaults to API_REQUEST_TIMEOUT_MS. */
+  timeoutMs?: number;
 };
 
 /**
  * Global fetch wrapper: retries network failures (TypeError) and 503/504 responses.
  * Clones FormData and other bodies before retrying so uploads remain safe.
- * Automatically aborts requests after API_REQUEST_TIMEOUT_MS (8s) to prevent UI freezes.
+ * Automatically aborts requests after API_REQUEST_TIMEOUT_MS (8s) to prevent UI freezes,
+ * unless the caller passes a larger timeoutMs (for example, file uploads).
  */
 export async function fetchWithRetry(
   input: RequestInfo | URL,
@@ -1494,6 +1497,7 @@ export async function fetchWithRetry(
 ): Promise<Response> {
   const maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_FETCH_MAX_ATTEMPTS);
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_FETCH_RETRY_DELAY_MS;
+  const requestTimeoutMs = Math.max(1, options.timeoutMs ?? API_REQUEST_TIMEOUT_MS);
   const notify = options.notify !== false;
   let lastError: unknown;
 
@@ -1526,7 +1530,7 @@ export async function fetchWithRetry(
     const requestInit = attempt === 1 ? baseInit : cloneRequestInit(baseInit);
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), API_REQUEST_TIMEOUT_MS);
+    const timeoutId = setTimeout(() => controller.abort(), requestTimeoutMs);
 
     // Merge with any caller-provided signal
     const userSignal = requestInit?.signal;
