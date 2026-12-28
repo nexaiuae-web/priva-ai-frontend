@@ -142,7 +142,11 @@
   "otpBackToSaved": "← Back to saved accounts",
   "registeredEmail": "Registered:",
   "sovereignQueriesRemaining": "{{remaining}} / {{limit}} queries remaining",
-  "knowledgeBaseStorageUsed": "{{used}} MB / {{limit}} MB used",
+  "knowledgeBaseStorageUsed": "{{used}} / {{limit}} used",
+  "questionQuotaExceededTitle": "Monthly question limit reached",
+  "questionQuotaExceededWarning": "Please contact the administrator to upgrade your plan or report a technical issue.",
+  "rateLimitWarningTitle": "Too many requests",
+  "emptyAssistantResponse": "No response was returned. Please try again.",
   "unlimited": "Unlimited",
   "unlimitedQueries": "Queries: Unlimited"
 }

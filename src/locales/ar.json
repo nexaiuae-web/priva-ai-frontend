@@ -119,6 +119,11 @@
   "disableAdminMode": "إلغاء تفعيل وضع المسؤول",
   "enableScreenFlash": "💡 إضاءة الشاشة",
   "disableScreenFlash": "💡 إيقاف إضاءة الشاشة",
+  "knowledgeBaseStorageUsed": "{{used}} / {{limit}} مستخدم",
+  "questionQuotaExceededTitle": "لقد وصلت إلى الحد الشهري للأسئلة",
+  "questionQuotaExceededWarning": "يرجى التواصل مع المسؤول لترقية خطتك أو للإبلاغ عن مشكلة فنية.",
+  "rateLimitWarningTitle": "طلبات كثيرة جداً",
+  "emptyAssistantResponse": "لم يتم إرجاع أي رد. يرجى المحاولة مرة أخرى.",
   "unlimited": "غير محدود",
   "unlimitedQueries": "الأسئلة: غير محدود"
 }

@@ -119,6 +119,11 @@
   "disableAdminMode": "Désactiver le mode admin",
   "enableScreenFlash": "💡 Activer le flash d'écran",
   "disableScreenFlash": "💡 Désactiver le flash d'écran",
+  "knowledgeBaseStorageUsed": "{{used}} / {{limit}} utilisés",
+  "questionQuotaExceededTitle": "Limite mensuelle de questions atteinte",
+  "questionQuotaExceededWarning": "Veuillez contacter l'administrateur pour mettre à niveau votre plan ou signaler un problème technique.",
+  "rateLimitWarningTitle": "Trop de requêtes",
+  "emptyAssistantResponse": "Aucune réponse n'a été renvoyée. Veuillez réessayer.",
   "unlimited": "Illimité",
   "unlimitedQueries": "Questions : Illimité"
 }

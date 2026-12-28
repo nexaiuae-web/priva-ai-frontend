@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   ChevronRight,
   Folder,
   FolderOpen,
@@ -86,11 +87,11 @@ import {
 import { parseChatStreamPayload, extractTokenFromChatPayload } from "../lib/chatStream";
 import {
   type AppLocale,
-  detectLocaleFromText,
   isRtlLocale,
   resolveAppLocale,
   setStoredLocale,
 } from "../lib/locale";
+import { formatStorageSize } from "../lib/storageFormat";
 import { type UploadProgressState } from "../lib/upload-sse";
 import {
   buildChatStorageScopeKey,
@@ -116,6 +117,11 @@ interface ChatMessage extends StoredChatMessage {
 }
 
 type Tab = "chat" | "knowledge";
+
+type ChatAlert = {
+  title: string;
+  message: string;
+};
 
 function ChatPage() {
   const { t } = useTranslation();
@@ -162,6 +168,7 @@ function ChatPage() {
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [chatAlert, setChatAlert] = useState<ChatAlert | null>(null);
 
   const safeDocs = Array.isArray(docs) ? docs : [];
   const safeFolders = Array.isArray(folders) ? folders : [];
@@ -596,6 +603,16 @@ function ChatPage() {
     });
   };
 
+  const removeEmptyAssistantPlaceholder = () => {
+    setMessages((prev) => {
+      const last = prev[prev.length - 1];
+      if (last?.role === "assistant" && !String(last.content || "").trim()) {
+        return prev.slice(0, -1);
+      }
+      return prev;
+    });
+  };
+
   const appendStreamContent = (piece: string, assistantText: string) => {
     const nextText = assistantText + piece;
     setAssistantContent(nextText);
@@ -751,9 +768,9 @@ function ChatPage() {
 
     const userMsg = input.trim();
     setInput("");
-    const activeLocale = detectLocaleFromText(userMsg);
-    setLocale(activeLocale);
-    setStoredLocale(activeLocale);
+    setChatAlert(null);
+    // Keep the UI localization state fixed. The answer is rendered with the
+    // language and direction detected from the response text.
     const historyForApi = messages
       .filter((m) => (m.role === "user" || m.role === "assistant") && m.content.trim().length > 0)
       .slice(-6)
@@ -829,16 +846,22 @@ function ChatPage() {
         } catch {
           // Ignore non-JSON 429 responses and fall back to the generic message.
         }
-        const quotaMessage =
+        const isQuotaExceeded =
           backendCode === "QUESTION_QUOTA_EXCEEDED" ||
-          /quota/i.test(backendMessage)
-            ? backendMessage || QUESTION_QUOTA_EXCEEDED_MESSAGE
-            : "";
-        showAssistantError(
-          quotaMessage ||
-            (retry
-              ? t("tooManyAttempts", { time: `${retry}s` })
-              : backendMessage || t("tooManyAttempts", { time: "a moment" })),
+          /quota|monthly|question limit|الحد الشهري|حصتك من الأسئلة/i.test(backendMessage);
+        removeEmptyAssistantPlaceholder();
+        setChatAlert(
+          isQuotaExceeded
+            ? {
+                title: t("questionQuotaExceededTitle"),
+                message: t("questionQuotaExceededWarning"),
+              }
+            : {
+                title: t("rateLimitWarningTitle"),
+                message: retry
+                  ? t("tooManyAttempts", { time: `${retry}s` })
+                  : backendMessage || t("tooManyAttempts", { time: "a moment" }),
+              },
         );
         await refreshUsageCounters();
         return;
@@ -960,9 +983,7 @@ function ChatPage() {
       );
 
       if (!parsed.answer.trim()) {
-        setAssistantContent(
-          "The backend responded but returned no message content. Check the API response format.",
-        );
+        setAssistantContent(t("emptyAssistantResponse"));
       }
 
       // Usage was just consumed — re-read the sidebar counters immediately.
@@ -1233,6 +1254,7 @@ function ChatPage() {
       saveChatMessagesForScope(chatScopeKeyRef.current, [DEFAULT_WELCOME_MESSAGE]);
     }
     setMessages([DEFAULT_WELCOME_MESSAGE] as ChatMessage[]);
+    setChatAlert(null);
   };
 
   const handleLogout = () => {
@@ -1368,8 +1390,8 @@ function ChatPage() {
                       })}
                     </p>
                     <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
-                      {t("storage")} {(fallbackStorageUsedBytes / (1024 * 1024)).toFixed(1)}MB/
-                      {(fallbackStorageLimitBytes / (1024 * 1024)).toFixed(1)}MB
+                      {t("storage")} {formatStorageSize(fallbackStorageUsedBytes)} /{" "}
+                      {formatStorageSize(fallbackStorageLimitBytes)}
                     </p>
                     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded bg-[#0D3127]">
                       <div
@@ -1419,8 +1441,8 @@ function ChatPage() {
                   </div>
                   <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
                     {t("knowledgeBaseStorageUsed", {
-                      used: (storageUsedBytes / (1024 * 1024)).toFixed(1),
-                      limit: (storageLimitBytes / (1024 * 1024)).toFixed(1),
+                      used: formatStorageSize(storageUsedBytes),
+                      limit: formatStorageSize(storageLimitBytes),
                     })}
                   </p>
                   <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded bg-[#0D3127]">
@@ -1448,13 +1470,13 @@ function ChatPage() {
             </p>
             {questionUsage.storageUnlimited ? (
               <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
-                {t("storage")} {((questionUsage.storageUsedBytes ?? 0) / (1024 * 1024)).toFixed(1)}MB / {t("unlimited")}
+                {t("storage")} {formatStorageSize(questionUsage.storageUsedBytes ?? 0)} / {t("unlimited")}
               </p>
             ) : questionUsage.storageLimitBytes && questionUsage.storageLimitBytes > 0 ? (
               <>
                 <p className="mt-2.5 text-[11px] text-[#A3B8B0]">
-                  {t("storage")} {((questionUsage.storageUsedBytes ?? 0) / (1024 * 1024)).toFixed(1)}MB/
-                  {(questionUsage.storageLimitBytes / (1024 * 1024)).toFixed(1)}MB
+                  {t("storage")} {formatStorageSize(questionUsage.storageUsedBytes ?? 0)} /{" "}
+                  {formatStorageSize(questionUsage.storageLimitBytes)}
                 </p>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded bg-[#0D3127]">
                   <div
@@ -1640,6 +1662,30 @@ function ChatPage() {
                 )}
               </div>
 
+              {chatAlert ? (
+                <div
+                  role="alert"
+                  aria-live="assertive"
+                  className="mx-4 mt-3 flex shrink-0 items-start gap-3 rounded-xl border border-red-500/60 bg-red-950/90 px-4 py-3 text-red-50 shadow-[0_0_24px_rgba(239,68,68,0.2)] sm:mx-6"
+                >
+                  <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-300" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-red-100">{chatAlert.title}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-red-100/90">
+                      {chatAlert.message}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setChatAlert(null)}
+                    className="rounded-md p-1 text-red-200 transition-colors hover:bg-red-500/20 hover:text-white"
+                    aria-label={t("close")}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              ) : null}
+
               {/* Messages feed — only this region scrolls vertically */}
               <div
                 className="min-h-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-4 sm:p-6"
@@ -1678,7 +1724,7 @@ function ChatPage() {
                           }`}
                         >
                           {isUser ? (
-                            <div className="whitespace-pre-wrap text-start" dir={contentDir}>
+                            <div className="whitespace-pre-wrap text-start" dir="auto">
                               {msg.content}
                             </div>
                           ) : (
@@ -1736,6 +1782,7 @@ function ChatPage() {
                   <input
                     value={input}
                     maxLength={8000}
+                    dir="auto"
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSend()}
                     placeholder={

@@ -16,13 +16,15 @@ export function parseChatStreamPayload(payload: string): ChatStreamEvent | null 
   console.log("[chatStream] raw chunk:", payload);
   if (!payload || payload === "[DONE]") return null;
   try {
-    const parsed = JSON.parse(payload) as ChatStreamEvent;
+    const parsed = JSON.parse(payload) as unknown;
+    if (typeof parsed === "string") {
+      return { type: "token", text: parsed };
+    }
     if (parsed && typeof parsed === "object") {
       // Some backends (notably the company/workspace chat path) emit chunks
       // without an explicit `type` field. Keep them so the legacy token
       // extraction below can pull the text out of the envelope.
-      if (parsed.type) return parsed;
-      return parsed;
+      return parsed as ChatStreamEvent;
     }
     return null;
   } catch {
@@ -34,7 +36,18 @@ export function extractTokenFromChatPayload(parsed: unknown): string | null {
   if (!parsed || typeof parsed !== "object") return null;
   const payload = parsed as Record<string, unknown>;
   // Company/workspace backends may use any of these envelope fields.
-  for (const key of ["text", "content", "response", "reply", "answer", "message", "output", "result"]) {
+  for (const key of [
+    "text",
+    "content",
+    "response",
+    "reply",
+    "answer",
+    "message",
+    "output",
+    "result",
+    "detail",
+    "error",
+  ]) {
     const value = payload[key];
     if (typeof value === "string" && value.trim()) return value;
   }
@@ -42,9 +55,12 @@ export function extractTokenFromChatPayload(parsed: unknown): string | null {
     | Array<{ delta?: { content?: string } }>
     | undefined;
   if (choices?.[0]?.delta?.content) return choices[0].delta.content;
-  // Nested data envelopes.
+  // Nested data/error envelopes.
   if (payload.data && typeof payload.data === "object") {
     return extractTokenFromChatPayload(payload.data);
+  }
+  if (payload.error && typeof payload.error === "object") {
+    return extractTokenFromChatPayload(payload.error);
   }
   return null;
 }

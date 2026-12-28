@@ -206,14 +206,16 @@ export async function fetchQuestionUsageSnapshot({
     const usedMbRaw = data.used_mb ?? data.usedMb ?? data.storage_used_mb;
     const limitMbRaw = data.limit_mb ?? data.limitMb ?? data.storage_limit_mb;
 
+    // Prefer exact byte fields. The backend also returns rounded MB fields
+    // (`used_mb`) which hide small usage such as 70.8 KB.
     const storageUsedBytes =
-      usedMbRaw != null
-        ? toFiniteNumber(usedMbRaw, 0) * 1024 * 1024
-        : toFiniteNumber(usedBytesRaw, 0);
+      usedBytesRaw != null
+        ? toFiniteNumber(usedBytesRaw, 0)
+        : toFiniteNumber(usedMbRaw, 0) * 1024 * 1024;
     let storageLimitBytes =
-      limitMbRaw != null
-        ? toFiniteNumber(limitMbRaw, 0) * 1024 * 1024
-        : toFiniteNumber(limitBytesRaw, 0);
+      limitBytesRaw != null
+        ? toFiniteNumber(limitBytesRaw, 0)
+        : toFiniteNumber(limitMbRaw, 0) * 1024 * 1024;
 
     // Only an explicit backend `unlimited: true` marks storage as unlimited.
     // A null limit still means "no cap" for byte math, but is not reported as
@@ -1841,7 +1843,8 @@ export function formatDocumentDate(iso: string): string {
   }).format(date);
 }
 
-export const BACKEND_UNREACHABLE_MESSAGE = `Server unreachable. Please verify the backend at ${PRODUCTION_API_URL} is available.`;
+export const BACKEND_UNREACHABLE_MESSAGE =
+  "Server unreachable. Please try again later or report a technical issue.";
 
 const MIDDLEWARE_NEXT_ERROR = /next is not a function/i;
 
