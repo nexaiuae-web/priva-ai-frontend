@@ -1252,9 +1252,13 @@ function ChatPage() {
         method: "DELETE",
         headers,
       });
-      if (res.ok) {
+      if (res.ok || res.status === 404) {
+        // A 404 means the document was already deleted or is missing; treat it
+        // as idempotent success and skip noisy error logging.
         setDocs((prev) => prev.filter((doc) => doc.id !== id));
         await refreshUsageCounters();
+      } else if (res.status === 401 || res.status === 403 || res.status >= 500) {
+        setDocsError(t("deleteFailedStatus", { status: res.status }));
       } else {
         setDocsError(t("deleteFailedStatus", { status: res.status }));
       }
