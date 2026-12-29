@@ -209,10 +209,18 @@ export async function fetchUploadStatus(
   uploadId: string,
   token: string,
   pollUrl?: string,
+  adminToken?: string | null,
 ): Promise<UploadStatusResponse> {
   const url = resolveStatusPollUrl(uploadId, pollUrl);
   console.log("[BG-UPLOAD] GET status", url);
-  const headers = await buildClientHeaders({ token, planMode: loadPlanMode(), accept: "application/json" });
+  const headers = adminToken
+    ? await buildClientHeaders({
+        token: null,
+        adminToken,
+        planMode: "premium",
+        accept: "application/json",
+      })
+    : await buildClientHeaders({ token, planMode: loadPlanMode(), accept: "application/json" });
 
   const res = await fetchWithRetry(url, {
     method: "GET",
@@ -260,6 +268,7 @@ export async function pollUploadUntilComplete(
   token: string,
   onProgress?: (progress: UploadProgressState) => void,
   pollUrl?: string,
+  adminToken?: string | null,
 ): Promise<UploadStatusResponse> {
   let lastProgress: UploadProgressState | null = null;
 
@@ -269,7 +278,7 @@ export async function pollUploadUntilComplete(
     try {
       console.log("[BG-UPLOAD] poll attempt", attempt + 1, uploadId);
 
-      const status = await fetchUploadStatus(uploadId, token, pollUrl);
+      const status = await fetchUploadStatus(uploadId, token, pollUrl, adminToken);
       const progress = statusToProgress(status);
       lastProgress = progress;
 
@@ -344,6 +353,7 @@ export async function uploadDocumentInBackground(
     companyId,
     userId,
     folderId = null,
+    adminToken = null,
     onProgress,
     onAccepted,
     onComplete,
@@ -352,6 +362,7 @@ export async function uploadDocumentInBackground(
     companyId: string;
     userId?: string | null;
     folderId?: string | null;
+    adminToken?: string | null;
     onProgress?: (progress: UploadProgressState) => void;
     onAccepted?: (accepted: BackgroundUploadAccepted) => void;
     onComplete?: (status: UploadStatusResponse) => void;
@@ -377,7 +388,9 @@ export async function uploadDocumentInBackground(
     DOCUMENTS_API,
     {
       method: "POST",
-      headers: await buildClientHeaders({ token, planMode: loadPlanMode() }),
+      headers: adminToken
+        ? await buildClientHeaders({ token: null, adminToken, planMode: "premium" })
+        : await buildClientHeaders({ token, planMode: loadPlanMode() }),
       body: formData,
     },
     { timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS, maxAttempts: 1 },
@@ -430,6 +443,7 @@ export async function uploadDocumentInBackground(
     token,
     onProgress,
     pollUrl,
+    adminToken,
   );
 
   console.log("[BG-UPLOAD] upload finished", uploadId, finalStatus.status);
@@ -443,6 +457,7 @@ export async function resumePendingUploads(
   companyId: string,
   handlers: {
     userId?: string | null;
+    adminToken?: string | null;
     activeUploadId?: string | null;
     onProgress?: (uploadId: string, progress: UploadProgressState) => void;
     onComplete?: (uploadId: string, status: UploadStatusResponse) => void;
@@ -472,6 +487,8 @@ export async function resumePendingUploads(
           (progress) => {
             handlers.onProgress?.(item.uploadId, progress);
           },
+          undefined,
+          handlers.adminToken,
         );
         handlers.onComplete?.(item.uploadId, finalStatus);
       } catch (error) {

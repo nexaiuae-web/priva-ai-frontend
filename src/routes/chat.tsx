@@ -506,9 +506,11 @@ function ChatPage() {
     if (!token || !companyId || docsUploading) return;
 
     const workspaceUserId = getWorkspaceUserIdFromToken(token);
+    const resumeAdminToken = isAdminMode ? (adminToken ?? loadAdminToken()) : null;
 
     void resumePendingUploads(token, companyId, {
       userId: workspaceUserId,
+      adminToken: resumeAdminToken,
       activeUploadId: activeUploadIdRef.current,
       onProgress: (_uploadId, progress) => {
         setDocsUploading(true);
@@ -538,6 +540,7 @@ function ChatPage() {
       if (event.data?.type === "PRIVA_RESUME_UPLOADS" && token && !docsUploading) {
         void resumePendingUploads(token, companyId, {
           userId: workspaceUserId,
+          adminToken: resumeAdminToken,
           activeUploadId: activeUploadIdRef.current,
           onComplete: () => void refreshKnowledgeBase(currentFolderId),
         });
@@ -546,7 +549,7 @@ function ChatPage() {
 
     navigator.serviceWorker?.addEventListener("message", onSwMessage);
     return () => navigator.serviceWorker?.removeEventListener("message", onSwMessage);
-  }, [token, companyId, docsUploading]);
+  }, [token, companyId, docsUploading, isAdminMode, adminToken]);
 
   const mergeCitationPayloads = (
     rawCitations: unknown[],
@@ -1001,7 +1004,9 @@ function ChatPage() {
   };
 
   const uploadFile = async (file: File) => {
-    if (!file || docsUploading || uploadingRef.current || !token) return;
+    const activeAdminToken = isAdminMode ? (adminToken ?? loadAdminToken()) : null;
+    if (!file || docsUploading || uploadingRef.current || (!token && !activeAdminToken)) return;
+    const uploadToken = token ?? activeAdminToken ?? "";
     uploadingRef.current = true;
     const uploadGeneration = ++uploadGenerationRef.current;
 
@@ -1030,10 +1035,10 @@ function ChatPage() {
         return;
       }
 
-      const quota = isAdminMode
+      const quota = activeAdminToken
         ? null
         : await fetchStorageQuotaSnapshot({
-            token,
+            token: uploadToken,
             planMode,
             cached: trialStatus
               ? {
@@ -1058,14 +1063,15 @@ function ChatPage() {
         total: 0,
       });
 
-      const workspaceUserId = getWorkspaceUserIdFromToken(token);
+      const workspaceUserId = getWorkspaceUserIdFromToken(uploadToken);
       console.log("[UPLOAD] starting background upload", file.name);
 
       await uploadDocumentInBackground(file, {
-        token,
+        token: uploadToken,
         companyId,
         userId: workspaceUserId,
         folderId: currentFolderId,
+        adminToken: activeAdminToken,
         onProgress: (progress) => {
           console.log("[UPLOAD] progress", progress.percent, progress.phase);
           setUploadProgress(progress);
