@@ -392,7 +392,8 @@ function ChatPage() {
 
   const fetchDocs = async (folderId: string | null = currentFolderId) => {
     setDocsLoading(true);
-    if (!token) {
+    const activeAdminToken = isAdminMode ? (adminToken ?? loadAdminToken()) : null;
+    if (!token && !activeAdminToken) {
       setDocs([]);
       setDocsLoading(false);
       return;
@@ -400,7 +401,9 @@ function ChatPage() {
     try {
       let headers: Record<string, string>;
       try {
-        headers = await buildClientHeaders({ token, planMode });
+        headers = activeAdminToken
+          ? await buildClientHeaders({ token: null, adminToken: activeAdminToken, planMode: "premium" })
+          : await buildClientHeaders({ token, planMode });
       } catch (headerErr) {
         console.warn("[KB] client headers failed:", headerErr);
         return;
@@ -441,9 +444,12 @@ function ChatPage() {
   }, []);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token && !isAdminMode) return;
     void refreshKnowledgeBase(currentFolderId);
-  }, [token, currentFolderId, planMode]);
+    // Re-load after auth hydration: the scope-reset effect clears docs when the
+    // session metadata arrives, even if /api/auth/me failed (404) and the
+    // existing company metadata was kept.
+  }, [token, currentFolderId, planMode, auth?.companyId, auth?.token, isAdminMode, adminToken]);
 
   useEffect(() => {
     if (!token) return;
@@ -1238,9 +1244,13 @@ function ChatPage() {
   const handleDeleteDoc = async (id: string) => {
     setDocsError("");
     try {
+      const activeAdminToken = isAdminMode ? (adminToken ?? loadAdminToken()) : null;
+      const headers = activeAdminToken
+        ? await buildClientHeaders({ token: null, adminToken: activeAdminToken, planMode: "premium" })
+        : await buildClientHeaders({ token, planMode });
       const res = await fetchWithRetry(`${DOCUMENTS_API}/${id}`, {
         method: "DELETE",
-        headers: await buildClientHeaders({ token, planMode }),
+        headers,
       });
       if (res.ok) {
         setDocs((prev) => prev.filter((doc) => doc.id !== id));
