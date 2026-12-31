@@ -654,9 +654,10 @@ function ChatPage() {
       return { text: assistantText, sources, sourceFilenames, citations };
     }
 
-    const payload = trimmed.startsWith("data:")
-      ? trimmed.slice(5).trim()
+    const rawPayload = trimmed.startsWith("data:")
+      ? trimmed.slice(5).replace(/^ /, "")
       : trimmed;
+    const payload = rawPayload.trim();
     if (
       !payload ||
       payload === "[DONE]" ||
@@ -665,7 +666,7 @@ function ChatPage() {
       return { text: assistantText, sources, sourceFilenames, citations };
     }
 
-    const event = parseChatStreamPayload(payload);
+    const event = parseChatStreamPayload(rawPayload);
     if (!event) {
       return { text: assistantText, sources, sourceFilenames, citations };
     }
@@ -699,7 +700,10 @@ function ChatPage() {
       const nextCitations = Array.isArray(event.citations)
         ? [...citations, ...event.citations]
         : citations;
-      const piece = stripCitationNoise(event.text);
+      const strippedPiece = stripCitationNoise(event.text);
+      // Keep whitespace-only tokens (e.g. paragraph breaks) while streaming.
+      const piece =
+        strippedPiece || /^\s+$/.test(event.text) ? event.text : strippedPiece;
       return {
         text: appendStreamContent(piece, assistantText),
         sources,

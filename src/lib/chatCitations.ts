@@ -159,7 +159,10 @@ export function stripCitationNoise(text: string): string {
   cleaned = cleaned.replace(INLINE_CITATION_RE, "");
   cleaned = cleaned.replace(METADATA_PIPE_RE, " ");
   cleaned = cleaned.replace(PAGE_SECTION_INLINE_RE, "");
-  cleaned = cleaned.replace(/\s{2,}/g, " ").trim();
+  // Collapse horizontal whitespace only; keep paragraph breaks (\n\n) intact.
+  cleaned = cleaned.replace(/[^\S\n]{2,}/g, " ");
+  cleaned = cleaned.replace(/[^\S\n]+\n/g, "\n");
+  cleaned = cleaned.replace(/\n{3,}/g, "\n\n").trim();
   return cleaned;
 }
 
