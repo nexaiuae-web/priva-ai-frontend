@@ -30,6 +30,23 @@ const METADATA_PIPE_RE =
 const PAGE_SECTION_INLINE_RE =
   /(?:page\/section:\s*[^\n]+|section\s+\d+(?:,\s*chunk\s+\d+)?|chunk\s+\d+)/gi;
 
+/**
+ * Normalize a backend page marker into the display label used by citation chips.
+ * Bare numbers (e.g. `21`) become `Page 21`; existing labels such as
+ * `Page 21` or localized page labels are preserved (with English
+ * capitalization normalized).
+ */
+export function formatPageLabel(value: string | number): string {
+  const raw = String(value ?? "").trim().replace(/\s+/g, " ");
+  if (!raw) return "";
+  const englishPrefix = raw.match(/^page\s*[:#-]?\s*(.+)$/i);
+  if (englishPrefix?.[1]?.trim()) return `Page ${englishPrefix[1].trim()}`;
+  if (/^#?\s*\d+(?:\s*[-\u2013\u2014]\s*\d+)?$/.test(raw)) {
+    return `Page ${raw.replace(/^#\s*/, "")}`;
+  }
+  return raw;
+}
+
 function normalizeFilename(name: string): string {
   return name.replace(/^["'`]+|["'`]+$/g, "").trim();
 }
@@ -88,11 +105,12 @@ function parseCitationString(raw: string): ParsedCitation | null {
   if (!label) return null;
   const fullFilename = extractDisplayFilename(cleaned) ?? label;
   const pageMatch = cleaned.match(
-    /(?:page\/section|page|section|chunk)\s*[:#]?\s*([^\n|,;]+)/i,
+    /(?:page\/section|page|section|chunk|\u0635\u0641\u062d\u0629|\u0635\u0641\u062d\u0647|\u0627\u0644\u0635\u0641\u062d\u0647|\u0627\u0644\u0635\u0641\u062d\u0629|\u0645\u0642\u0637\u0639|\u0642\u0637\u0639\u0629|\u0642\u0633\u0645)\s*[:#]?\s*([^\n|,;]+)/i,
   );
   const page = pageMatch?.[1]?.trim();
-  return page
-    ? { label, filename: fullFilename, page }
+  const formattedPage = page ? formatPageLabel(page) : "";
+  return formattedPage
+    ? { label, filename: fullFilename, page: formattedPage }
     : { label, filename: fullFilename };
 }
 
@@ -119,15 +137,24 @@ export function citationFromValue(value: unknown): ParsedCitation | null {
   if (!base) return null;
   const parsed = parseCitationString(base);
   if (!parsed) return null;
-  const pageRaw =
-    record.page_label ??
-    record.page ??
-    record.section ??
-    record.chunk ??
-    record.page_number;
+  const pageCandidates = [
+    record.page_label,
+    record.page,
+    record.section,
+    record.chunk,
+    record.page_number,
+  ];
   let page = parsed.page;
-  if (typeof pageRaw === "string" && pageRaw.trim()) page = pageRaw.trim();
-  else if (typeof pageRaw === "number") page = String(pageRaw);
+  for (const candidate of pageCandidates) {
+    if (typeof candidate === "string" && candidate.trim()) {
+      page = formatPageLabel(candidate);
+      break;
+    }
+    if (typeof candidate === "number" && Number.isFinite(candidate)) {
+      page = formatPageLabel(candidate);
+      break;
+    }
+  }
   const lineStart = parseOptionalLine(record.line_start);
   const lineEnd = parseOptionalLine(record.line_end);
   const fullFilename = parsed.filename ?? parsed.label;

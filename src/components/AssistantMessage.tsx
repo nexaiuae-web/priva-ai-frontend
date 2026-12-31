@@ -13,7 +13,7 @@ import type {
   ParsedAssistantMessage,
   ParsedCitation,
 } from "../lib/chatCitations";
-import { parseAssistantMessage } from "../lib/chatCitations";
+import { formatPageLabel, parseAssistantMessage } from "../lib/chatCitations";
 
 interface AssistantMessageProps {
   content: string;
@@ -364,15 +364,26 @@ export function AssistantMessage({
           <ul className="flex flex-row flex-wrap gap-1.5" dir="auto">
             {badges.map((badge, index) => {
               const fullName = badge.filename || badge.label;
+              const pageLabel = badge.page ? formatPageLabel(badge.page) : null;
+              const lineStart =
+                typeof badge.line_start === "number" &&
+                Number.isFinite(badge.line_start)
+                  ? badge.line_start
+                  : undefined;
+              const lineEnd =
+                typeof badge.line_end === "number" &&
+                Number.isFinite(badge.line_end)
+                  ? badge.line_end
+                  : undefined;
               const lineLabel =
-                badge.line_start !== undefined && badge.line_end !== undefined
-                  ? `Lines ${badge.line_start}–${badge.line_end}`
-                  : badge.line_start !== undefined
-                    ? `Line ${badge.line_start}`
-                    : badge.line_end !== undefined
-                      ? `Line ${badge.line_end}`
+                lineStart !== undefined && lineEnd !== undefined
+                  ? `Lines ${lineStart}–${lineEnd}`
+                  : lineStart !== undefined
+                    ? `Line ${lineStart}`
+                    : lineEnd !== undefined
+                      ? `Line ${lineEnd}`
                       : null;
-              const titleParts = [badge.page, lineLabel].filter(Boolean);
+              const titleParts = [pageLabel, lineLabel].filter(Boolean);
               return (
               <li
                 key={`${badge.label}|${badge.page ?? ""}|${badge.line_start ?? ""}|${badge.line_end ?? ""}|${index}`}
@@ -391,12 +402,12 @@ export function AssistantMessage({
                   <span className="truncate whitespace-nowrap">
                     {middleTruncateFilename(fullName)}
                   </span>
-                  {badge.page ? (
+                  {pageLabel ? (
                     <span
                       className="shrink-0 rounded bg-[#00E699]/10 px-1.5 py-0.5 text-[10px] text-[#00E699]/90"
                       dir="auto"
                     >
-                      {badge.page}
+                      {pageLabel}
                     </span>
                   ) : null}
                   {lineLabel ? (
