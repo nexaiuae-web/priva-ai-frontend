@@ -1490,7 +1490,7 @@ export type FetchWithRetryOptions = {
  * Global fetch wrapper: retries network failures (TypeError) and 503/504 responses.
  * Clones FormData and other bodies before retrying so uploads remain safe.
  * Automatically aborts requests after API_REQUEST_TIMEOUT_MS (8s) to prevent UI freezes,
- * unless the caller passes a larger timeoutMs (for example, file uploads).
+ * unless the caller passes a larger timeoutMs (for example, file uploads or chat).
  */
 export async function fetchWithRetry(
   input: RequestInfo | URL,

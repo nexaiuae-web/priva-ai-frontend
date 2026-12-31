@@ -644,9 +644,24 @@ function ChatPage() {
     if (!trimmed) {
       return { text: assistantText, sources, sourceFilenames, citations };
     }
+    // Ignore SSE comments (keep-alive/ping) and non-data SSE fields.
+    if (
+      trimmed.startsWith(":") ||
+      trimmed.startsWith("event:") ||
+      trimmed.startsWith("id:") ||
+      trimmed.startsWith("retry:")
+    ) {
+      return { text: assistantText, sources, sourceFilenames, citations };
+    }
 
-    const payload = trimmed.startsWith("data: ") ? trimmed.slice(6).trim() : trimmed;
-    if (!payload || payload === "[DONE]") {
+    const payload = trimmed.startsWith("data:")
+      ? trimmed.slice(5).trim()
+      : trimmed;
+    if (
+      !payload ||
+      payload === "[DONE]" ||
+      /^(keep-?alive|heartbeat|ping|pong)$/i.test(payload)
+    ) {
       return { text: assistantText, sources, sourceFilenames, citations };
     }
 
@@ -823,7 +838,7 @@ function ChatPage() {
           ...(currentFolderId ? { folder_id: currentFolderId } : {}),
           history: historyForApi,
         }),
-      });
+      }, { timeoutMs: 60_000 });
 
       // Debug: print the entire raw HTTP response body for the company/workspace
       // chat endpoint so the exact server envelope can be inspected.
