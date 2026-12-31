@@ -364,15 +364,26 @@ export function AssistantMessage({
           <ul className="flex flex-row flex-wrap gap-1.5" dir="auto">
             {badges.map((badge, index) => {
               const fullName = badge.filename || badge.label;
+              const lineLabel =
+                badge.line_start !== undefined && badge.line_end !== undefined
+                  ? `Lines ${badge.line_start}–${badge.line_end}`
+                  : badge.line_start !== undefined
+                    ? `Line ${badge.line_start}`
+                    : badge.line_end !== undefined
+                      ? `Line ${badge.line_end}`
+                      : null;
+              const titleParts = [badge.page, lineLabel].filter(Boolean);
               return (
               <li
-                key={`${badge.label}|${badge.page ?? ""}|${index}`}
+                key={`${badge.label}|${badge.page ?? ""}|${badge.line_start ?? ""}|${badge.line_end ?? ""}|${index}`}
                 className="min-w-0 max-w-full"
               >
                 <span
                   className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#00E699]/15 bg-[#02140F]/70 px-2.5 py-1 text-[11px] font-medium text-[#A3B8B0] backdrop-blur-sm"
                   title={
-                    badge.page ? `${fullName} — ${badge.page}` : fullName
+                    titleParts.length
+                      ? `${fullName} — ${titleParts.join(" · ")}`
+                      : fullName
                   }
                   dir="auto"
                   style={INLINE_ISOLATE}
@@ -386,6 +397,14 @@ export function AssistantMessage({
                       dir="auto"
                     >
                       {badge.page}
+                    </span>
+                  ) : null}
+                  {lineLabel ? (
+                    <span
+                      className="shrink-0 rounded bg-[#00E699]/10 px-1.5 py-0.5 text-[10px] text-[#00E699]/90"
+                      dir="auto"
+                    >
+                      {lineLabel}
                     </span>
                   ) : null}
                 </span>

@@ -123,6 +123,32 @@ type ChatAlert = {
   message: string;
 };
 
+type ChatStreamStatus = "retrieving" | "generating";
+
+function parseStatusPayload(payload: string): ChatStreamStatus | null {
+  let candidate = payload.trim();
+  if (!candidate) return null;
+  try {
+    const parsed = JSON.parse(candidate) as unknown;
+    if (typeof parsed === "string") {
+      candidate = parsed.trim();
+    } else if (parsed && typeof parsed === "object") {
+      const record = parsed as Record<string, unknown>;
+      const value = record.status ?? record.state ?? record.phase ?? record.message;
+      if (typeof value === "string") candidate = value.trim();
+      else return null;
+    } else {
+      return null;
+    }
+  } catch {
+    // Plain-text SSE status payload (e.g. `retrieving`).
+  }
+  const normalized = candidate.toLowerCase();
+  return normalized === "retrieving" || normalized === "generating"
+    ? normalized
+    : null;
+}
+
 function ChatPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -131,6 +157,7 @@ function ChatPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([DEFAULT_WELCOME_MESSAGE] as ChatMessage[]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<ChatStreamStatus | null>(null);
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
   const [folders, setFolders] = useState<FolderRecord[]>([]);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
@@ -565,17 +592,22 @@ function ChatPage() {
     const seen = new Set<string>();
     for (const item of rawCitations) {
       const parsed = citationFromValue(item);
-      if (parsed) seen.add(`${parsed.label.toLowerCase()}|${parsed.page || ""}`);
+      if (parsed) {
+        seen.add(
+          `${parsed.label.toLowerCase()}|${parsed.page || ""}|${parsed.line_start ?? ""}|${parsed.line_end ?? ""}`,
+        );
+      }
     }
     for (const item of parsedCitations) {
-      const key = `${item.label.toLowerCase()}|${item.page || ""}`;
+      const key = `${item.label.toLowerCase()}|${item.page || ""}|${item.line_start ?? ""}|${item.line_end ?? ""}`;
       if (!item.label || seen.has(key)) continue;
       seen.add(key);
-      out.push(
-        item.page
-          ? { filename: item.label, page: item.page }
-          : { filename: item.label },
-      );
+      out.push({
+        filename: item.label,
+        ...(item.page ? { page: item.page } : {}),
+        ...(item.line_start !== undefined ? { line_start: item.line_start } : {}),
+        ...(item.line_end !== undefined ? { line_end: item.line_end } : {}),
+      });
     }
     return out;
   };
@@ -634,24 +666,43 @@ function ChatPage() {
     sources: ChatSourceRef[],
     sourceFilenames: string[] = [],
     citations: unknown[] = [],
+    eventName: string | null = null,
+    status: ChatStreamStatus | null = null,
   ): {
     text: string;
     sources: ChatSourceRef[];
     sourceFilenames: string[];
     citations: unknown[];
+    eventName: string | null;
+    status: ChatStreamStatus | null;
   } => {
     const trimmed = line.trim();
+    const unchanged = () => ({
+      text: assistantText,
+      sources,
+      sourceFilenames,
+      citations,
+      eventName,
+      status,
+    });
     if (!trimmed) {
-      return { text: assistantText, sources, sourceFilenames, citations };
+      // Blank line terminates an SSE event in the standard wire format.
+      return { ...unchanged(), eventName: null };
+    }
+    // Track the SSE event name so `event: status` and `event: answer` are handled.
+    if (trimmed.startsWith("event:")) {
+      return {
+        ...unchanged(),
+        eventName: trimmed.slice(6).trim().toLowerCase() || null,
+      };
     }
     // Ignore SSE comments (keep-alive/ping) and non-data SSE fields.
     if (
       trimmed.startsWith(":") ||
-      trimmed.startsWith("event:") ||
       trimmed.startsWith("id:") ||
       trimmed.startsWith("retry:")
     ) {
-      return { text: assistantText, sources, sourceFilenames, citations };
+      return unchanged();
     }
 
     const rawPayload = trimmed.startsWith("data:")
@@ -663,12 +714,72 @@ function ChatPage() {
       payload === "[DONE]" ||
       /^(keep-?alive|heartbeat|ping|pong)$/i.test(payload)
     ) {
-      return { text: assistantText, sources, sourceFilenames, citations };
+      return unchanged();
+    }
+
+    // Explicit status event: `retrieving` / `generating` (plain or JSON data).
+    if (eventName === "status") {
+      const nextStatus = parseStatusPayload(rawPayload);
+      return nextStatus ? { ...unchanged(), status: nextStatus, eventName: null } : unchanged();
     }
 
     const event = parseChatStreamPayload(rawPayload);
     if (!event) {
-      return { text: assistantText, sources, sourceFilenames, citations };
+      return unchanged();
+    }
+
+    const appendToken = (
+      tokenText: string,
+      incomingCitations: unknown[] = [],
+      preserveWhitespace = false,
+    ) => {
+      const extracted = extractSourceFilenamesFromText(tokenText);
+      const nextFilenames = extracted.length
+        ? [...sourceFilenames, ...extracted]
+        : sourceFilenames;
+      const nextCitations = incomingCitations.length
+        ? [...citations, ...incomingCitations]
+        : citations;
+      const strippedPiece = stripCitationNoise(tokenText);
+      // Keep whitespace-only tokens (e.g. paragraph breaks) while streaming.
+      const piece =
+        preserveWhitespace || strippedPiece || /^\s+$/.test(tokenText)
+          ? tokenText
+          : strippedPiece;
+      return {
+        text: appendStreamContent(piece, assistantText),
+        sources,
+        sourceFilenames: nextFilenames,
+        citations: nextCitations,
+        eventName,
+        status,
+      };
+    };
+
+    const citationsFromEvent = Array.isArray(event.citations)
+      ? event.citations
+      : [];
+
+    // Explicit `event: answer`: stream the payload as answer text, preserving
+    // newlines and whitespace exactly as received.
+    if (eventName === "answer" && event.type !== "done" && event.type !== "error") {
+      const record = event as unknown as Record<string, unknown>;
+      const answerText =
+        typeof record.text === "string"
+          ? record.text
+          : typeof record.content === "string"
+            ? record.content
+            : typeof record.answer === "string"
+              ? record.answer
+              : typeof record.response === "string"
+                ? record.response
+                : event.type === "token" && typeof event.text === "string"
+                  ? event.text
+                  : extractTokenFromChatPayload(event);
+      if (answerText !== null && answerText !== undefined && answerText !== "") {
+        return appendToken(answerText, citationsFromEvent, true);
+      }
+      return unchanged();
     }
 
     if (
@@ -689,27 +800,13 @@ function ChatPage() {
         sources: nextSources,
         sourceFilenames: names,
         citations: nextCitations,
+        eventName,
+        status,
       };
     }
 
-    if (event.type === "token" && event.text) {
-      const extracted = extractSourceFilenamesFromText(event.text);
-      const nextFilenames = extracted.length
-        ? [...sourceFilenames, ...extracted]
-        : sourceFilenames;
-      const nextCitations = Array.isArray(event.citations)
-        ? [...citations, ...event.citations]
-        : citations;
-      const strippedPiece = stripCitationNoise(event.text);
-      // Keep whitespace-only tokens (e.g. paragraph breaks) while streaming.
-      const piece =
-        strippedPiece || /^\s+$/.test(event.text) ? event.text : strippedPiece;
-      return {
-        text: appendStreamContent(piece, assistantText),
-        sources,
-        sourceFilenames: nextFilenames,
-        citations: nextCitations,
-      };
+    if (event.type === "token" && typeof event.text === "string" && event.text) {
+      return appendToken(event.text, citationsFromEvent);
     }
 
     if (event.type === "done") {
@@ -730,10 +827,12 @@ function ChatPage() {
         sources: mergedSources,
         sourceFilenames: nextFilenames,
         citations: mergedCitations,
+        eventName,
+        status: null,
       };
     }
 
-    if (event.type === "error") {
+    if (event.type === "error" || eventName === "error") {
       throw new Error(event.message || "Chat stream failed.");
     }
 
@@ -743,7 +842,7 @@ function ChatPage() {
       const nextFilenames = extracted.length
         ? [...sourceFilenames, ...extracted]
         : sourceFilenames;
-      const legacyRecord = event as Record<string, unknown>;
+      const legacyRecord = event as unknown as Record<string, unknown>;
       const nestedData =
         legacyRecord.data && typeof legacyRecord.data === "object"
           ? (legacyRecord.data as Record<string, unknown>)
@@ -761,10 +860,12 @@ function ChatPage() {
         sources,
         sourceFilenames: nextFilenames,
         citations: nextCitations,
+        eventName,
+        status,
       };
     }
 
-    return { text: assistantText, sources, sourceFilenames, citations };
+    return unchanged();
   };
 
   const handleSend = async () => {
@@ -806,6 +907,7 @@ function ChatPage() {
 
     setMessages((prev) => [...prev, { role: "user", content: userMsg }]);
     setIsLoading(true);
+    setStreamStatus(null);
     setMessages((prev) => [...prev, { role: "assistant", content: "", sources: [] }]);
 
     try {
@@ -956,6 +1058,8 @@ function ChatPage() {
       let streamSources: ChatSourceRef[] = [];
       let streamFilenames: string[] = [];
       let streamCitations: unknown[] = [];
+      let streamEventName: string | null = null;
+      let streamStatus: ChatStreamStatus | null = null;
       let buffer = "";
 
       while (true) {
@@ -973,11 +1077,18 @@ function ChatPage() {
             streamSources,
             streamFilenames,
             streamCitations,
+            streamEventName,
+            streamStatus,
           );
           assistantText = result.text;
           streamSources = result.sources;
           streamFilenames = result.sourceFilenames;
           streamCitations = result.citations;
+          streamEventName = result.eventName;
+          if (result.status !== streamStatus) {
+            streamStatus = result.status;
+            setStreamStatus(streamStatus);
+          }
           setAssistantContent(assistantText, streamSources, streamCitations);
         }
       }
@@ -991,11 +1102,18 @@ function ChatPage() {
           streamSources,
           streamFilenames,
           streamCitations,
+          streamEventName,
+          streamStatus,
         );
         assistantText = result.text;
         streamSources = result.sources;
         streamFilenames = result.sourceFilenames;
         streamCitations = result.citations;
+        streamEventName = result.eventName;
+        if (result.status !== streamStatus) {
+          streamStatus = result.status;
+          setStreamStatus(streamStatus);
+        }
       }
 
       const parsed = parseAssistantMessage(
@@ -1024,6 +1142,7 @@ function ChatPage() {
           : "Something went wrong while waiting for the assistant response.";
       showAssistantError(message);
     } finally {
+      setStreamStatus(null);
       setIsLoading(false);
     }
   };
@@ -1785,27 +1904,37 @@ function ChatPage() {
                     </div>
                   );
                 })}
-                {isLoading && (
-                  <div className="flex justify-start">
-                    <div className="rounded-2xl bg-[#054232]/50 px-5 py-3 text-sm text-[#A3B8B0]">
-                      <span className="inline-flex items-center gap-1">
-                        <span
-                          className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#00E699]"
-                          style={{ animationDelay: "0ms" }}
-                        />
-                        <span
-                          className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#00E699]"
-                          style={{ animationDelay: "200ms" }}
-                        />
-                        <span
-                          className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#00E699]"
-                          style={{ animationDelay: "400ms" }}
-                        />
-                        &nbsp;{t("aiThinking")}
-                      </span>
+                {isLoading &&
+                  !String(messages[messages.length - 1]?.content || "").length && (
+                    <div className="flex justify-start">
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className="rounded-2xl bg-[#054232]/50 px-5 py-3 text-sm text-[#A3B8B0]"
+                      >
+                        <span className="inline-flex items-center gap-1">
+                          <span
+                            className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#00E699]"
+                            style={{ animationDelay: "0ms" }}
+                          />
+                          <span
+                            className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#00E699]"
+                            style={{ animationDelay: "200ms" }}
+                          />
+                          <span
+                            className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#00E699]"
+                            style={{ animationDelay: "400ms" }}
+                          />
+                          &nbsp;
+                          {streamStatus === "retrieving"
+                            ? "Retrieving relevant sources..."
+                            : streamStatus === "generating"
+                              ? "Generating answer..."
+                              : t("aiThinking")}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
                 <div ref={messagesEndRef} />
               </div>
 

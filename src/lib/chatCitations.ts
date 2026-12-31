@@ -2,6 +2,8 @@ export interface ChatSourceRef {
   filename?: string;
   citation?: string;
   page_label?: string | null;
+  line_start?: number | string | null;
+  line_end?: number | string | null;
 }
 
 export interface ParsedCitation {
@@ -9,6 +11,9 @@ export interface ParsedCitation {
   /** Full display filename (display-only; `label` stays the key value) */
   filename?: string;
   page?: string;
+  /** Optional 1-based line range from the citation payload (never inferred) */
+  line_start?: number;
+  line_end?: number;
 }
 
 export interface ParsedAssistantMessage {
@@ -63,6 +68,17 @@ function extractDisplayFilename(line: string): string | null {
   return bare?.[1] ? normalizeFilename(bare[1]) : null;
 }
 
+function parseOptionalLine(value: unknown): number | undefined {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value >= 0 ? Math.trunc(value) : undefined;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return Number.isSafeInteger(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
 function parseCitationString(raw: string): ParsedCitation | null {
   const cleaned = raw.trim();
   if (!cleaned) return null;
@@ -112,17 +128,23 @@ export function citationFromValue(value: unknown): ParsedCitation | null {
   let page = parsed.page;
   if (typeof pageRaw === "string" && pageRaw.trim()) page = pageRaw.trim();
   else if (typeof pageRaw === "number") page = String(pageRaw);
+  const lineStart = parseOptionalLine(record.line_start);
+  const lineEnd = parseOptionalLine(record.line_end);
   const fullFilename = parsed.filename ?? parsed.label;
-  return page
-    ? { label: parsed.label, filename: fullFilename, page }
-    : { label: parsed.label, filename: fullFilename };
+  return {
+    label: parsed.label,
+    filename: fullFilename,
+    ...(page ? { page } : {}),
+    ...(lineStart !== undefined ? { line_start: lineStart } : {}),
+    ...(lineEnd !== undefined ? { line_end: lineEnd } : {}),
+  };
 }
 
 function uniqueCitations(citations: ParsedCitation[]): ParsedCitation[] {
   const seen = new Set<string>();
   const out: ParsedCitation[] = [];
   for (const item of citations) {
-    const key = `${item.label.toLowerCase()}|${item.page || ""}`;
+    const key = `${item.label.toLowerCase()}|${item.page || ""}|${item.line_start ?? ""}|${item.line_end ?? ""}`;
     if (!item.label || seen.has(key)) continue;
     seen.add(key);
     out.push(item);
