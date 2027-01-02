@@ -13,6 +13,7 @@ import {
   persistAccessTokenSession,
   setFaceVerifiedForToken,
   clearAuthSession,
+  refreshTrustedDeviceSession,
   type AuthSession,
   type VerifiedAccount,
 } from "../lib/api";
@@ -93,12 +94,24 @@ export function FreeTrialOtpModal({ open, onClose, onVerified }: FreeTrialOtpMod
 
   const handleContinueAs = useCallback(
     async (account: VerifiedAccount) => {
-      // Saved accounts store display metadata only. Re-authenticate the selected
-      // email with a fresh OTP; never reuse a stored bearer token.
+      // Saved accounts store display metadata only. First try the backend's
+      // 72-hour trusted-device refresh; if expired/revoked/missing, fall back
+      // to a fresh OTP instead of reusing any stored access token.
       setEmail(account.email);
+      setError("");
+      setIsLoading(true);
+      try {
+        const restored = await refreshTrustedDeviceSession({ email: account.email });
+        if (restored) {
+          onVerified(restored);
+          return;
+        }
+      } catch {
+        /* fall through to OTP */
+      }
       await startOtpForEmail(account.email);
     },
-    [startOtpForEmail],
+    [onVerified, startOtpForEmail],
   );
 
   const handleRemoveAccount = useCallback((e: React.MouseEvent, emailToRemove: string) => {

@@ -10,14 +10,20 @@ import {
 import {
   type AuthSession,
   clearAuthSession,
+  clearTrialSessionStorage,
   getAccessToken,
   getPreAuthToken,
   isFaceVerifiedForCurrentSession,
+  isJwtExpired,
+  loadAdminToken,
   loadAuthSession,
   loadPlanMode,
+  loadTrialEmail,
+  loadTrustedDeviceState,
   persistAccessTokenSession,
   persistAuthSession,
   refreshAuthCompanyMetadata,
+  refreshTrustedDeviceSession,
   setFaceVerifiedForToken,
 } from "../lib/api";
 
@@ -41,6 +47,8 @@ export type AuthContextValue = {
   refreshFromStorage: () => void;
   /** Refresh company/user metadata from `/api/auth/me` when a token exists. */
   refreshCompanyMetadata: () => Promise<void>;
+  /** Restore a valid 72-hour trusted free-trial session without an OTP. */
+  restoreTrustedDevice: () => Promise<AuthSession | null>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -55,7 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshCompanyMetadata = useCallback(async () => {
     const token =
       session?.token ?? session?.accessToken ?? getAccessToken() ?? getPreAuthToken();
-    if (!token || token === "trial_guest") return;
+    if (!token || token === "trial_guest" || isJwtExpired(token)) return;
     try {
       const updated = await refreshAuthCompanyMetadata(token, loadPlanMode());
       if (updated) setSession(updated);
@@ -63,6 +71,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       /* ignore */
     }
   }, [session]);
+
+  const restoreTrustedDevice = useCallback(async (): Promise<AuthSession | null> => {
+    if (loadPlanMode() !== "free_trial" || loadAdminToken()) return null;
+
+    const current = loadAuthSession();
+    const currentToken =
+      current?.accessToken ?? current?.token ?? getAccessToken() ?? getPreAuthToken();
+    if (currentToken && currentToken !== "trial_guest" && !isJwtExpired(currentToken)) {
+      return null;
+    }
+    const candidateEmail =
+      loadTrustedDeviceState()?.email || loadTrialEmail().trim().toLowerCase();
+    if (!candidateEmail) return null;
+
+    const restored = await refreshTrustedDeviceSession({ email: candidateEmail });
+    if (restored) {
+      setSession(restored);
+      return restored;
+    }
+
+    // Expired or revoked trust must fall back to the OTP modal instead of
+    // leaving a dead free-trial token around. Never touch Admin/workspace tokens.
+    if (currentToken && currentToken !== "trial_guest" && isJwtExpired(currentToken)) {
+      clearTrialSessionStorage();
+      setSession(loadAuthSession());
+    }
+    return null;
+  }, []);
 
   const persistLogin = useCallback((loginPayload: unknown, username: string) => {
     const next = persistAuthSession(loginPayload, username);
@@ -83,8 +119,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    void restoreTrustedDevice();
     void refreshCompanyMetadata();
-    // Run once on mount when a session token is present.
+    // Run once on mount: restore a valid trusted free-trial device first, and
+    // hydrate metadata only for non-expired existing sessions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -105,8 +143,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearAuth,
       refreshFromStorage,
       refreshCompanyMetadata,
+      restoreTrustedDevice,
     };
-  }, [session, persistLogin, completeFaceVerification, clearAuth, refreshFromStorage]);
+  }, [
+    session,
+    persistLogin,
+    completeFaceVerification,
+    clearAuth,
+    refreshFromStorage,
+    refreshCompanyMetadata,
+    restoreTrustedDevice,
+  ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

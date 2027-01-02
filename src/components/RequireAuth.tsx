@@ -5,6 +5,11 @@ import {
   getAuthAccessState,
   hasFullChatAccess,
 } from "../lib/authGuard";
+import {
+  hasTrustedDeviceRestoreCandidate,
+  loadAdminToken,
+  loadPlanMode,
+} from "../lib/api";
 
 type RequireAuthProps = {
   children: ReactNode;
@@ -25,7 +30,14 @@ export function RequireAuth({ children, requireFaceId = true }: RequireAuthProps
 
   useEffect(() => {
     const state = getAuthAccessState();
-    const ok = requireFaceId ? hasFullChatAccess(state) : state.isAuthenticated;
+    const canRestoreTrusted =
+      requireFaceId &&
+      !loadAdminToken() &&
+      loadPlanMode() === "free_trial" &&
+      hasTrustedDeviceRestoreCandidate();
+    const ok =
+      (requireFaceId ? hasFullChatAccess(state) : state.isAuthenticated) ||
+      canRestoreTrusted;
 
     if (!ok) {
       clearAuthOnUnauthorizedAccess();

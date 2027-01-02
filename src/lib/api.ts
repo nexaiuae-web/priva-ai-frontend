@@ -399,43 +399,77 @@ export interface TrialQuotaPayload {
 
 export async function sendTrialOtp(
   email: string,
-): Promise<{ message?: string; error?: string; retry_after?: number }> {
+): Promise<{ message?: string; error?: string; retry_after?: number; retry_after_seconds?: number }> {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail || !normalizedEmail.includes("@")) {
+    throw new Error("A valid email address is required.");
+  }
   const headers = await buildClientHeaders({ token: null, contentType: "application/json" });
-  const res = await fetchWithRetry(buildApiUrl("/api/auth/send-otp"), {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ email }),
-  });
+  const res = await fetchWithRetry(
+    buildApiUrl("/api/auth/send-otp"),
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ email: normalizedEmail }),
+    },
+    { handleUnauthorized: false, attachBearerToken: false },
+  );
   const body = (await res.json().catch(() => ({}))) as {
     message?: string;
     error?: string;
     retry_after?: number;
+    retry_after_seconds?: number;
   };
   if (!res.ok) {
-    throw new Error(body.error || `Failed to send OTP (${res.status})`);
+    throw new Error(body.message || body.error || `Failed to send OTP (${res.status})`);
   }
   return body;
+}
+
+export interface TrialOtpVerifyPayload {
+  token?: string;
+  access_token?: string;
+  jwt?: string;
+  error?: string;
+  message?: string;
+  email?: string;
+  company_id?: string;
+  token_type?: string;
+  expires_at?: string | null;
+  refresh_token?: string;
+  trusted_device_token?: string;
+  trusted_device_expires_at?: string | null;
+  trusted_until?: string | null;
+  [key: string]: unknown;
 }
 
 export async function verifyTrialOtp(
   email: string,
   otp: string,
-): Promise<{ token?: string; access_token?: string; jwt?: string; error?: string }> {
-  const headers = await buildClientHeaders({ token: null, contentType: "application/json" });
-  const res = await fetchWithRetry(buildApiUrl("/api/auth/verify-otp"), {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ email, otp }),
-  });
-  const body = (await res.json().catch(() => ({}))) as {
-    token?: string;
-    access_token?: string;
-    jwt?: string;
-    error?: string;
-  };
-  if (!res.ok) {
-    throw new Error(body.error || `OTP verification failed (${res.status})`);
+): Promise<TrialOtpVerifyPayload> {
+  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedOtp = otp.trim();
+  if (!normalizedEmail || !normalizedEmail.includes("@") || !/^\d{6}$/.test(normalizedOtp)) {
+    throw new Error("A valid email and 6-digit code are required.");
   }
+  const headers = await buildClientHeaders({ token: null, contentType: "application/json" });
+  const res = await fetchWithRetry(
+    buildApiUrl("/api/auth/verify-otp"),
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ email: normalizedEmail, otp: normalizedOtp }),
+    },
+    { handleUnauthorized: false, attachBearerToken: false },
+  );
+  const body = (await res.json().catch(() => ({}))) as TrialOtpVerifyPayload;
+  if (!res.ok) {
+    throw new Error(body.message || body.error || `OTP verification failed (${res.status})`);
+  }
+  // Persist only the dedicated trusted-device record; priva_verified_emails
+  // remains display metadata written separately by the modal.
+  const verifiedEmail = readString(body.email, normalizedEmail) || normalizedEmail;
+  await persistTrustedDeviceFromAuthPayload(body, verifiedEmail);
   return body;
 }
 
@@ -563,10 +597,504 @@ export function clearAdminToken(): void {
   localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
 }
 
+export const TRUSTED_DEVICE_STORAGE_KEY = "priva_trusted_device";
+export const TRUSTED_DEVICE_TTL_MS = 72 * 60 * 60 * 1000;
+
+export interface TrustedDeviceState {
+  email: string;
+  plan: "free_trial";
+  /** Refresh/device credential returned by the backend; never stored in verified-email metadata. */
+  refreshToken?: string;
+  deviceFingerprint?: string;
+  issuedAt: number;
+  expiresAt: number;
+}
+
+function getPayloadRecord(value: unknown): Record<string, unknown> | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  const nested = asRecord(record.data);
+  return nested ? { ...record, ...nested } : record;
+}
+
+function parseExpiryTimestamp(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (value <= 0) return null;
+    // Accept Unix seconds or milliseconds.
+    return value < 1e12 ? value * 1000 : value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) {
+      return parseExpiryTimestamp(Number(trimmed));
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function extractTrustedDeviceToken(payload: unknown): string {
+  const record = getPayloadRecord(payload);
+  if (!record) return "";
+  const direct = readString(
+    record.refresh_token,
+    record.refreshToken,
+    record.trusted_device_token,
+    record.trustedDeviceToken,
+    record.device_token,
+    record.deviceToken,
+    record.trust_token,
+    record.trustToken,
+  );
+  if (direct) return direct;
+
+  const trustedDevice = record.trusted_device;
+  if (typeof trustedDevice === "string" && trustedDevice.trim().length > 16) {
+    const value = trustedDevice.trim();
+    if (value.toLowerCase() !== "true") return value;
+  }
+  const trustedRecord = asRecord(trustedDevice);
+  return trustedRecord
+    ? readString(
+        trustedRecord.token,
+        trustedRecord.refresh_token,
+        trustedRecord.refreshToken,
+        trustedRecord.device_token,
+      )
+    : "";
+}
+
+function extractTrustedDeviceExpiry(payload: unknown, now = Date.now()): number {
+  const record = getPayloadRecord(payload) ?? {};
+  const candidates = [
+    record.trusted_device_expires_at,
+    record.trustedDeviceExpiresAt,
+    record.trusted_until,
+    record.trustedUntil,
+    record.device_trust_expires_at,
+    record.deviceTrustExpiresAt,
+    record.refresh_token_expires_at,
+    record.refreshTokenExpiresAt,
+    record.refresh_expires_at,
+    record.refreshExpiresAt,
+  ];
+  for (const candidate of candidates) {
+    const parsed = parseExpiryTimestamp(candidate);
+    if (parsed && parsed > now) {
+      return Math.min(parsed, now + TRUSTED_DEVICE_TTL_MS);
+    }
+  }
+  return now + TRUSTED_DEVICE_TTL_MS;
+}
+
+export function loadTrustedDeviceState(): TrustedDeviceState | null {
+  if (!canUseWebStorage()) return null;
+  try {
+    const raw = localStorage.getItem(TRUSTED_DEVICE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<TrustedDeviceState> | null;
+    if (!parsed || typeof parsed !== "object") {
+      clearTrustedDeviceState();
+      return null;
+    }
+    const email = typeof parsed.email === "string" ? parsed.email.trim().toLowerCase() : "";
+    const issuedAt = typeof parsed.issuedAt === "number" ? parsed.issuedAt : 0;
+    const expiresAt = typeof parsed.expiresAt === "number" ? parsed.expiresAt : 0;
+    if (
+      !email ||
+      parsed.plan !== "free_trial" ||
+      !Number.isFinite(expiresAt) ||
+      expiresAt <= Date.now() ||
+      expiresAt - issuedAt > TRUSTED_DEVICE_TTL_MS + 60_000
+    ) {
+      clearTrustedDeviceState();
+      return null;
+    }
+    return {
+      email,
+      plan: "free_trial",
+      issuedAt,
+      expiresAt,
+      refreshToken:
+        typeof parsed.refreshToken === "string" && parsed.refreshToken.trim()
+          ? parsed.refreshToken.trim()
+          : undefined,
+      deviceFingerprint:
+        typeof parsed.deviceFingerprint === "string" && parsed.deviceFingerprint.trim()
+          ? parsed.deviceFingerprint.trim()
+          : undefined,
+    };
+  } catch {
+    clearTrustedDeviceState();
+    return null;
+  }
+}
+
+export function hasUsableTrustedDeviceState(): boolean {
+  return loadTrustedDeviceState() !== null;
+}
+
+export function hasTrustedDeviceRestoreCandidate(): boolean {
+  if (loadTrustedDeviceState() !== null) return true;
+  const trialEmail = loadTrialEmail().trim();
+  return Boolean(trialEmail && trialEmail.includes("@"));
+}
+
+export function clearTrustedDeviceState(): void {
+  if (!canUseWebStorage()) return;
+  localStorage.removeItem(TRUSTED_DEVICE_STORAGE_KEY);
+}
+
+async function persistTrustedDeviceFromAuthPayload(
+  payload: unknown,
+  emailOverride?: string,
+  deviceFingerprintOverride?: string,
+): Promise<TrustedDeviceState | null> {
+  if (!canUseWebStorage()) return null;
+  const record = getPayloadRecord(payload) ?? {};
+  const email =
+    readString(record.email, emailOverride).trim().toLowerCase() ||
+    String(emailOverride || "").trim().toLowerCase();
+  if (!email) return null;
+
+  const now = Date.now();
+  const expiresAt = extractTrustedDeviceExpiry(payload, now);
+  if (expiresAt <= now) {
+    clearTrustedDeviceState();
+    return null;
+  }
+  const refreshToken = extractTrustedDeviceToken(payload) || undefined;
+  const deviceFingerprint =
+    deviceFingerprintOverride ||
+    (await getDeviceFingerprint().catch(() => "")) ||
+    undefined;
+
+  const state: TrustedDeviceState = {
+    email,
+    plan: "free_trial",
+    issuedAt: now,
+    expiresAt,
+    ...(refreshToken ? { refreshToken } : {}),
+    ...(deviceFingerprint ? { deviceFingerprint } : {}),
+  };
+  localStorage.setItem(TRUSTED_DEVICE_STORAGE_KEY, JSON.stringify(state));
+  return state;
+}
+
+function isTrialRefreshPayload(payload: unknown, token: string): boolean {
+  const record = getPayloadRecord(payload) ?? {};
+  const claims = decodeJwtPayload(token);
+
+  if (record.admin === true || record.is_admin === true || record.isAdmin === true) {
+    return false;
+  }
+  if (record.is_super_admin === true || record.isSuperAdmin === true) return false;
+
+  const role = readString(
+    record.role,
+    record.user_role,
+    record.userRole,
+    claims.role,
+    claims.user_role,
+    claims.userRole,
+  ).toLowerCase();
+  if (
+    role &&
+    ["admin", "administrator", "super_admin", "superadmin", "super-admin", "owner"].includes(role)
+  ) {
+    return false;
+  }
+
+  const plan = readString(
+    record.plan,
+    record.plan_mode,
+    record.planMode,
+    claims.plan,
+    claims.plan_mode,
+    claims.planMode,
+  ).toLowerCase();
+  if (plan && !["free_trial", "free-trial", "trial"].includes(plan)) {
+    return false;
+  }
+
+  const tokenType = readString(
+    record.token_type,
+    record.tokenType,
+    claims.token_type,
+    claims.tokenType,
+  ).toLowerCase();
+  if (
+    tokenType &&
+    ["admin", "administrator", "super_admin", "superadmin", "workspace", "premium"].includes(
+      tokenType,
+    )
+  ) {
+    return false;
+  }
+  if (claims.is_trial === false || claims.isTrial === false) return false;
+  if (claims.is_admin === true || claims.isAdmin === true) return false;
+  if (claims.is_super_admin === true || claims.isSuperAdmin === true) return false;
+
+  return true;
+}
+
+function isTrustedDeviceCheckPositive(payload: unknown, email: string): boolean {
+  const rawRecord = getPayloadRecord(payload);
+  if (!rawRecord) return false;
+  const deviceRecord = asRecord(rawRecord.trusted_device);
+  const record = deviceRecord ? { ...rawRecord, ...deviceRecord } : rawRecord;
+  if (!isTrialRefreshPayload(record, "")) return false;
+
+  const responseEmail = readString(record.email).trim().toLowerCase();
+  if (responseEmail && responseEmail !== email.toLowerCase()) return false;
+
+  const explicitFalseKeys = [
+    "trusted",
+    "valid",
+    "device_trusted",
+    "deviceTrusted",
+    "is_trusted",
+    "isTrusted",
+    "authenticated",
+    "session_valid",
+    "sessionValid",
+  ];
+  for (const key of explicitFalseKeys) {
+    if (record[key] === false) return false;
+  }
+
+  const status = readString(record.status, record.state).toLowerCase();
+  if (["trusted", "valid", "active", "authenticated"].includes(status)) return true;
+  if (record.trusted_device === true) return true;
+  for (const key of explicitFalseKeys) {
+    if (record[key] === true) return true;
+  }
+  if (record.success === true || record.ok === true) {
+    return Boolean(
+      record.email ||
+        record.expires_at ||
+        record.trusted_device_expires_at ||
+        record.trusted_until,
+    );
+  }
+  return false;
+}
+
+let trustedRefreshInFlight: Promise<AuthSession | null> | null = null;
+
+/**
+ * Restore a valid 72-hour trusted free-trial device session without an OTP:
+ * GET /api/auth/device-check then POST /api/auth/refresh, both with cookies.
+ * Returns null (and keeps the modal fallback available) when expired/revoked.
+ */
+export function refreshTrustedDeviceSession(options?: {
+  email?: string;
+}): Promise<AuthSession | null> {
+  if (trustedRefreshInFlight) return trustedRefreshInFlight;
+
+  const requestedEmail = options?.email?.trim().toLowerCase() || "";
+  const run = async (): Promise<AuthSession | null> => {
+    const storedState = loadTrustedDeviceState();
+    const email =
+      requestedEmail ||
+      storedState?.email ||
+      loadTrialEmail().trim().toLowerCase();
+    if (!email || !email.includes("@")) return null;
+    // Keep Admin Mode and workspace/Premium sessions isolated from free-trial trust.
+    if (loadAdminToken()) return null;
+
+    const trusted =
+      storedState && storedState.email === email ? storedState : null;
+    const fingerprint = await getDeviceFingerprint().catch(() => "");
+    if (!fingerprint) return null;
+    if (trusted?.deviceFingerprint && trusted.deviceFingerprint !== fingerprint) {
+      clearTrustedDeviceState();
+      return null;
+    }
+
+    const headers = await buildClientHeaders({
+      token: null,
+      planMode: "free_trial",
+      contentType: "application/json",
+      accept: "application/json",
+    });
+    const commonFetchOptions = {
+      handleUnauthorized: false,
+      attachBearerToken: false,
+      notify: false,
+      maxAttempts: 1,
+    } as const;
+
+    const checkParams = new URLSearchParams({
+      email,
+      device_fingerprint: fingerprint,
+    });
+    let checkRes: Response;
+    try {
+      checkRes = await fetchWithRetry(
+        buildApiUrl(`/api/auth/device-check?${checkParams.toString()}`),
+        {
+          method: "GET",
+          headers,
+          credentials: "include",
+        },
+        commonFetchOptions,
+      );
+    } catch {
+      return null;
+    }
+
+    if (checkRes.status === 400 || checkRes.status === 401 || checkRes.status === 403 || checkRes.status === 404) {
+      clearTrustedDeviceState();
+      return null;
+    }
+    if (!checkRes.ok) return null;
+    const checkPayload = (await checkRes.json().catch(() => null)) as unknown;
+    if (!isTrustedDeviceCheckPositive(checkPayload, email)) {
+      clearTrustedDeviceState();
+      return null;
+    }
+
+    const refreshPayload: Record<string, string> = {
+      email,
+      device_fingerprint: fingerprint,
+    };
+    if (trusted?.refreshToken) {
+      refreshPayload.refresh_token = trusted.refreshToken;
+    }
+
+    let res: Response;
+    try {
+      res = await fetchWithRetry(
+        buildApiUrl("/api/auth/refresh"),
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(refreshPayload),
+          credentials: "include",
+        },
+        commonFetchOptions,
+      );
+    } catch {
+      return null;
+    }
+
+    if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404) {
+      clearTrustedDeviceState();
+      return null;
+    }
+    if (!res.ok) return null;
+
+    const payload = (await res.json().catch(() => null)) as unknown;
+    const record = getPayloadRecord(payload);
+    if (!record || record.success === false) return null;
+
+    const token = readString(
+      record.access_token,
+      record.accessToken,
+      record.token,
+      record.jwt,
+    );
+    if (!token || !isTrialRefreshPayload(payload, token)) return null;
+
+    const verifiedEmail =
+      readString(record.email, email).trim().toLowerCase() || email;
+    const nextRefreshToken =
+      extractTrustedDeviceToken(payload) || trusted?.refreshToken || "";
+    await persistTrustedDeviceFromAuthPayload(
+      {
+        ...record,
+        email: verifiedEmail,
+        ...(nextRefreshToken ? { refresh_token: nextRefreshToken } : {}),
+      },
+      verifiedEmail,
+      fingerprint,
+    );
+    persistPlanMode("free_trial");
+    persistTrialEmail(verifiedEmail);
+    const session = persistAccessTokenSession(token, {
+      companyId: readString(record.company_id, record.companyId) || "free_trial",
+      companyName: "Free Trial",
+      username: verifiedEmail.split("@")[0] || verifiedEmail,
+    });
+    setFaceVerifiedForToken(token);
+    return session;
+  };
+
+  trustedRefreshInFlight = run().finally(() => {
+    trustedRefreshInFlight = null;
+  });
+  return trustedRefreshInFlight;
+}
+
+/**
+ * Revoke this browser's trusted-device cookie/session on the backend.
+ * Always clears local trust metadata even when the network call fails.
+ */
+export async function revokeTrustedDeviceSession(options?: {
+  email?: string;
+}): Promise<boolean> {
+  const storedState = loadTrustedDeviceState();
+  const email =
+    options?.email?.trim().toLowerCase() ||
+    storedState?.email ||
+    loadTrialEmail().trim().toLowerCase();
+  const refreshToken = storedState?.refreshToken || "";
+  const fingerprint = await getDeviceFingerprint().catch(() => "");
+
+  const revokePayload: Record<string, string> = {};
+  if (email) revokePayload.email = email;
+  if (fingerprint) revokePayload.device_fingerprint = fingerprint;
+  if (refreshToken) revokePayload.refresh_token = refreshToken;
+  if (Object.keys(revokePayload).length === 0) {
+    clearTrustedDeviceState();
+    return false;
+  }
+
+  try {
+    const headers = await buildClientHeaders({
+      token: null,
+      planMode: "free_trial",
+      contentType: "application/json",
+      accept: "application/json",
+    });
+    const res = await fetchWithRetry(
+      buildApiUrl("/api/auth/device-revoke"),
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(revokePayload),
+        credentials: "include",
+      },
+      {
+        handleUnauthorized: false,
+        attachBearerToken: false,
+        notify: false,
+        maxAttempts: 1,
+      },
+    );
+    return res.ok || res.status === 401 || res.status === 403 || res.status === 404;
+  } catch {
+    return false;
+  } finally {
+    clearTrustedDeviceState();
+  }
+}
+
+export function clearTrialSessionStorage(): void {
+  if (!canUseWebStorage()) return;
+  clearTokenKeys();
+  sessionStorage.removeItem(FACE_VERIFIED_KEY);
+  clearTrialEmail();
+}
+
 export interface AdminVerifyPayload {
   ok: boolean;
   admin: boolean;
   message?: string;
+  error?: string;
+  detail?: string;
   token?: string;
   expires_at?: string | null;
 }
@@ -584,18 +1112,33 @@ export async function fetchAdminVerify({
   username: string;
   password: string;
 }): Promise<AdminVerifyPayload> {
+  const normalizedUsername = username.trim();
+  if (!normalizedUsername || !password) {
+    throw new Error("Username and password are required.");
+  }
   const headers = await buildClientHeaders({
     token: null,
     contentType: "application/json",
   });
-  const res = await fetchWithRetry(buildApiUrl("/api/admin/verify"), {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ username, password }),
-  });
+  const res = await fetchWithRetry(
+    buildApiUrl("/api/admin/verify"),
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ username: normalizedUsername, password }),
+    },
+    {
+      // Admin credential verification must never clear the active workspace
+      // session or redirect away from /chat when the submitted password is wrong.
+      handleUnauthorized: false,
+      attachBearerToken: false,
+    },
+  );
   const body = (await res.json().catch(() => ({}))) as AdminVerifyPayload;
   if (!res.ok) {
-    throw new Error(body.message || `Admin verification failed (${res.status})`);
+    throw new Error(
+      body.message || body.error || body.detail || `Admin verification failed (${res.status})`,
+    );
   }
   return body;
 }
@@ -731,6 +1274,15 @@ function decodeJwtPayload(token: string): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** True when a JWT has a numeric `exp` that is already past (or about to expire). */
+export function isJwtExpired(token: string | null | undefined): boolean {
+  if (!token) return true;
+  const payload = decodeJwtPayload(token);
+  const exp = typeof payload.exp === "number" ? payload.exp : Number(payload.exp);
+  if (!Number.isFinite(exp) || exp <= 0) return false;
+  return exp * 1000 <= Date.now() + 30_000;
 }
 
 function readString(...values: unknown[]): string {
@@ -1213,7 +1765,7 @@ export async function fetchAuthMe(
   token: string,
   planMode: PlanMode = "premium",
 ): Promise<Record<string, unknown> | null> {
-  if (!token || token === "trial_guest") return null;
+  if (!token || token === "trial_guest" || isJwtExpired(token)) return null;
   try {
     const headers = await buildClientHeaders({
       token,
@@ -1311,6 +1863,12 @@ export function handleUnauthorizedChatResponse(
   // Trial-only endpoints are not part of the workspace session. A 401 from
   // them must not clear a valid workspace session or redirect to login.
   if (url.includes("/api/trial/")) {
+    return false;
+  }
+
+  // Admin credential verification is independent of the active user session.
+  // A wrong admin password (401) must keep the modal open and preserve session.
+  if (url.includes("/api/admin/verify")) {
     return false;
   }
 
@@ -1484,6 +2042,10 @@ export type FetchWithRetryOptions = {
   notify?: boolean;
   /** Per-request timeout in milliseconds; defaults to API_REQUEST_TIMEOUT_MS. */
   timeoutMs?: number;
+  /** Run global 401 session-clear/redirect handling; defaults to true. */
+  handleUnauthorized?: boolean;
+  /** Inject the stored bearer access token when caller omitted Authorization; defaults to true. */
+  attachBearerToken?: boolean;
 };
 
 /**
@@ -1507,7 +2069,8 @@ export async function fetchWithRetry(
   // forward HttpOnly cookies, so pull the bearer token from localStorage and
   // inject it when the caller did not already provide an Authorization header.
   // An explicit header (for example the Admin Mode token) must never be replaced.
-  const authToken = getBearerAccessToken();
+  const authToken =
+    options.attachBearerToken === false ? null : getBearerAccessToken();
   const callerHeaders = init?.headers ? new Headers(init.headers) : null;
   const hasExplicitAuthorization = callerHeaders?.has("Authorization") ?? false;
   const authenticatedInit: RequestInit | undefined = authToken && !hasExplicitAuthorization
@@ -1566,7 +2129,9 @@ export async function fetchWithRetry(
         notifyApiRetryStatus("idle");
       }
 
-      handleUnauthorizedChatResponse(res, input);
+      if (options.handleUnauthorized !== false) {
+        handleUnauthorizedChatResponse(res, input);
+      }
       return res;
     } catch (err) {
       clearTimeout(timeoutId);

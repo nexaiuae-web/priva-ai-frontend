@@ -6,7 +6,9 @@ import {
   API_BASE,
   buildClientHeaders,
   clearAuthSession,
+  clearTrustedDeviceState,
   fetchWithRetry,
+  revokeTrustedDeviceSession,
   isBackendUnreachableError,
   BACKEND_UNREACHABLE_MESSAGE,
   persistPlanMode,
@@ -70,7 +72,7 @@ function formatCountdown(totalSeconds: number): string {
 function LoginPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const { persistLogin, completeFaceVerification, clearAuth } = useAuth();
+  const { persistLogin, completeFaceVerification, clearAuth, restoreTrustedDevice } = useAuth();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -105,6 +107,19 @@ function LoginPage() {
     return () => window.clearInterval(id);
   }, [rateLimitedUntil]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const restored = await restoreTrustedDevice();
+      if (!cancelled && restored) {
+        void navigate({ to: "/chat" });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [navigate, restoreTrustedDevice]);
+
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,6 +147,9 @@ function LoginPage() {
 
       if (res.ok) {
         const data = await res.json();
+        // Workspace/Premium login is isolated from any prior free-trial trust.
+        void revokeTrustedDeviceSession();
+        clearTrustedDeviceState();
         const session = persistLogin(data, username);
         // Treat the login response token as the final Stage-2 access token.
         // No FaceID / biometric verification is required.

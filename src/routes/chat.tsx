@@ -30,6 +30,8 @@ import {
   DOCUMENTS_API,
   type AuthSession,
   buildClientHeaders,
+  clearTrialSessionStorage,
+  clearTrustedDeviceState,
   clearWorkspaceClientState,
   fetchChatHistory,
   buildDocumentsUrl,
@@ -45,9 +47,13 @@ import {
   formatDocumentDate,
   getBearerAccessToken,
   handleUnauthorizedChatResponse,
+  hasTrustedDeviceRestoreCandidate,
   isBackendUnreachableError,
+  isJwtExpired,
   loadAuthSession,
   refreshAuthCompanyMetadata,
+  refreshTrustedDeviceSession,
+  revokeTrustedDeviceSession,
   normalizeDocuments,
   type PlanMode,
   loadPlanMode,
@@ -281,15 +287,16 @@ function ChatPage() {
   useEffect(() => {
     // Defense in depth — beforeLoad + RequireAuth already enforce this.
     refreshFromStorage();
-    if (!hasFullChatAccess()) {
-      clearAuth();
-      void navigate({ to: "/", replace: true });
-      return;
-    }
-
     const session = loadAuthSession();
-    const accessToken = session?.accessToken ?? getBearerAccessToken();
-    if (!session || !accessToken) {
+    const accessToken =
+      session?.accessToken ?? session?.token ?? getBearerAccessToken();
+    const canRestoreTrusted =
+      loadPlanMode() === "free_trial" &&
+      !loadAdminToken() &&
+      hasTrustedDeviceRestoreCandidate() &&
+      (!accessToken || isJwtExpired(accessToken));
+
+    if ((!hasFullChatAccess() || !session || !accessToken) && !canRestoreTrusted) {
       clearAuth();
       void navigate({ to: "/", replace: true });
       return;
@@ -301,9 +308,33 @@ function ChatPage() {
         await getDeviceFingerprint();
       }
       if (controller.signal.aborted) return;
+
       let hydratedSession = session;
-      const sessionToken = session?.token ?? session?.accessToken ?? getBearerAccessToken();
-      if (sessionToken && sessionToken !== "trial_guest") {
+      let sessionToken =
+        hydratedSession?.token ?? hydratedSession?.accessToken ?? getBearerAccessToken();
+
+      if (
+        (!sessionToken || isJwtExpired(sessionToken)) &&
+        loadPlanMode() === "free_trial" &&
+        !loadAdminToken() &&
+        hasTrustedDeviceRestoreCandidate()
+      ) {
+        const restored = await refreshTrustedDeviceSession();
+        if (restored) {
+          hydratedSession = restored;
+          sessionToken = restored.accessToken ?? restored.token;
+        }
+      }
+
+      if (!hydratedSession || !sessionToken || isJwtExpired(sessionToken)) {
+        clearTrialSessionStorage();
+        clearAuth();
+        setAuth(null);
+        void navigate({ to: "/", replace: true });
+        return;
+      }
+
+      if (sessionToken !== "trial_guest") {
         try {
           const refreshed = await refreshAuthCompanyMetadata(sessionToken, loadPlanMode());
           if (refreshed) hydratedSession = refreshed;
@@ -1430,6 +1461,8 @@ function ChatPage() {
     setTrialQuota(null);
     setQuestionUsage(null);
     clearAdminToken();
+    void revokeTrustedDeviceSession();
+    clearTrustedDeviceState();
     setAdminToken(null);
     setIsAdminMode(false);
     setMobileNavOpen(false);
@@ -1461,7 +1494,9 @@ function ChatPage() {
         setAdminPassword("");
         setAdminError("");
       } else {
-        setAdminError(result.message || "Admin verification failed.");
+        setAdminError(
+          result.message || result.error || result.detail || "Admin verification failed.",
+        );
       }
     } catch (err) {
       setAdminError(
