@@ -61,16 +61,29 @@ function extractFilenameFromLine(line: string): string | null {
   return bare?.[1] ? normalizeFilename(bare[1]) : null;
 }
 
-export function extractSourceFilenamesFromText(text: string): string[] {
-  const out: string[] = [];
+const SOURCE_LINE_METADATA_RE =
+  /\||\b(?:page(?:\/section)?|section|chunk|line_start|line_end|lines?)\s*[:=#]?\s*\d/i;
+
+function extractSourceCitationsFromText(text: string): ParsedCitation[] {
+  const out: ParsedCitation[] = [];
   for (const match of text.matchAll(/Source:\s*([^\n]+)/gi)) {
-    const chunk = match[1] ?? "";
+    const chunk = (match[1] ?? "").trim();
+    if (!chunk) continue;
+    if (SOURCE_LINE_METADATA_RE.test(chunk)) {
+      const parsed = parseCitationString(chunk);
+      if (parsed) out.push(parsed);
+      continue;
+    }
     for (const part of chunk.split(/[,;]+/)) {
-      const name = normalizeFilename(part);
-      if (name) out.push(name);
+      const parsed = parseCitationString(part);
+      if (parsed) out.push(parsed);
     }
   }
   return out;
+}
+
+export function extractSourceFilenamesFromText(text: string): string[] {
+  return extractSourceCitationsFromText(text).map((item) => item.label);
 }
 
 function extractDisplayFilename(line: string): string | null {
@@ -96,6 +109,50 @@ function parseOptionalLine(value: unknown): number | undefined {
   return undefined;
 }
 
+/**
+ * Extract an optional line range from citation text. Only explicitly present
+ * values are returned — a missing start/end is never synthesized from the
+ * other one or from chunk offsets.
+ */
+function parseLineRangeFromText(text: string): {
+  line_start?: number;
+  line_end?: number;
+} {
+  let lineStart: number | undefined;
+  let lineEnd: number | undefined;
+
+  const startMatch = text.match(
+    /(?:^|[|,;(\s])line[_\s-]?start\s*[:=#]?\s*(\d+)/i,
+  );
+  const endMatch = text.match(
+    /(?:^|[|,;(\s])line[_\s-]?end\s*[:=#]?\s*(\d+)/i,
+  );
+  if (startMatch?.[1]) lineStart = parseOptionalLine(startMatch[1]);
+  if (endMatch?.[1]) lineEnd = parseOptionalLine(endMatch[1]);
+
+  if (lineStart === undefined && lineEnd === undefined) {
+    const rangeMatch = text.match(
+      /(?:\b(?:lines?)|(?:الأسطر|الاسطر|السطر|سطر))\s*[:=#]?\s*(\d+)\s*(?:[-–—]|to|إلى|الى)\s*(\d+)/i,
+    );
+    if (rangeMatch?.[1] && rangeMatch?.[2]) {
+      lineStart = parseOptionalLine(rangeMatch[1]);
+      lineEnd = parseOptionalLine(rangeMatch[2]);
+    } else {
+      const singleMatch = text.match(
+        /(?:\bline|(?:السطر|سطر))\s*[:=#]?\s*(\d+)/i,
+      );
+      if (singleMatch?.[1]) {
+        lineStart = parseOptionalLine(singleMatch[1]);
+      }
+    }
+  }
+
+  return {
+    ...(lineStart !== undefined ? { line_start: lineStart } : {}),
+    ...(lineEnd !== undefined ? { line_end: lineEnd } : {}),
+  };
+}
+
 function parseCitationString(raw: string): ParsedCitation | null {
   const cleaned = raw.trim();
   if (!cleaned) return null;
@@ -107,44 +164,71 @@ function parseCitationString(raw: string): ParsedCitation | null {
   const pageMatch = cleaned.match(
     /(?:page\/section|page|section|chunk|\u0635\u0641\u062d\u0629|\u0635\u0641\u062d\u0647|\u0627\u0644\u0635\u0641\u062d\u0647|\u0627\u0644\u0635\u0641\u062d\u0629|\u0645\u0642\u0637\u0639|\u0642\u0637\u0639\u0629|\u0642\u0633\u0645)\s*[:#]?\s*([^\n|,;]+)/i,
   );
-  const page = pageMatch?.[1]?.trim();
+  const rawPage = pageMatch?.[1]?.trim();
+  const page = rawPage
+    ? rawPage
+        .replace(
+          /\s+(?:lines?|line[_\s-]?(?:start|end)|(?:الأسطر|الاسطر|السطر|سطر))\b[\s\S]*$/i,
+          "",
+        )
+        .trim()
+    : "";
   const formattedPage = page ? formatPageLabel(page) : "";
-  return formattedPage
-    ? { label, filename: fullFilename, page: formattedPage }
-    : { label, filename: fullFilename };
+  const lines = parseLineRangeFromText(cleaned);
+  return {
+    label,
+    filename: fullFilename,
+    ...(formattedPage ? { page: formattedPage } : {}),
+    ...(lines.line_start !== undefined ? { line_start: lines.line_start } : {}),
+    ...(lines.line_end !== undefined ? { line_end: lines.line_end } : {}),
+  };
 }
 
 export function citationFromValue(value: unknown): ParsedCitation | null {
   if (typeof value === "string") return parseCitationString(value);
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
+  const nested =
+    record.metadata && typeof record.metadata === "object"
+      ? (record.metadata as Record<string, unknown>)
+      : {};
+  const read = (key: string): unknown => record[key] ?? nested[key];
   const primary = [
-    record.filename,
-    record.name,
-    record.title,
-    record.source,
-    record.file,
-    record.document,
-    record.doc,
+    read("filename"),
+    read("file_name"),
+    read("name"),
+    read("title"),
+    read("source"),
+    read("source_filename"),
+    read("file"),
+    read("document"),
+    read("document_name"),
+    read("doc"),
   ].find((item): item is string => typeof item === "string" && item.trim().length > 0);
   const textCandidate =
-    typeof record.citation === "string"
-      ? record.citation
-      : typeof record.text === "string"
-        ? record.text
+    typeof read("citation") === "string"
+      ? (read("citation") as string)
+      : typeof read("text") === "string"
+        ? (read("text") as string)
         : undefined;
   const base = primary ?? textCandidate;
   if (!base) return null;
-  const parsed = parseCitationString(base);
+  const primaryParsed = primary ? parseCitationString(primary) : null;
+  const textParsed = textCandidate ? parseCitationString(textCandidate) : null;
+  const parsed = primaryParsed ?? textParsed;
   if (!parsed) return null;
+
   const pageCandidates = [
-    record.page_label,
-    record.page,
-    record.section,
-    record.chunk,
-    record.page_number,
+    read("page_label"),
+    read("page"),
+    read("section"),
+    read("chunk"),
+    read("page_number"),
   ];
-  let page = parsed.page;
+  let page =
+    primaryParsed?.page ??
+    textParsed?.page ??
+    parsed.page;
   for (const candidate of pageCandidates) {
     if (typeof candidate === "string" && candidate.trim()) {
       page = formatPageLabel(candidate);
@@ -155,9 +239,23 @@ export function citationFromValue(value: unknown): ParsedCitation | null {
       break;
     }
   }
-  const lineStart = parseOptionalLine(record.line_start);
-  const lineEnd = parseOptionalLine(record.line_end);
-  const fullFilename = parsed.filename ?? parsed.label;
+
+  const explicitLineStart = parseOptionalLine(read("line_start"));
+  const explicitLineEnd = parseOptionalLine(read("line_end"));
+  const lineStart =
+    explicitLineStart ??
+    primaryParsed?.line_start ??
+    textParsed?.line_start;
+  const lineEnd =
+    explicitLineEnd ??
+    primaryParsed?.line_end ??
+    textParsed?.line_end;
+
+  const fullFilename =
+    primaryParsed?.filename ??
+    textParsed?.filename ??
+    parsed.filename ??
+    parsed.label;
   return {
     label: parsed.label,
     filename: fullFilename,
@@ -167,16 +265,56 @@ export function citationFromValue(value: unknown): ParsedCitation | null {
   };
 }
 
+export function citationKey(citation: ParsedCitation): string {
+  return `${citation.label.toLowerCase()}|${citation.page || ""}|${citation.line_start ?? ""}|${citation.line_end ?? ""}`;
+}
+
+function hasCitationMetadata(citation: ParsedCitation): boolean {
+  return (
+    Boolean(citation.page) ||
+    citation.line_start !== undefined ||
+    citation.line_end !== undefined
+  );
+}
+
 function uniqueCitations(citations: ParsedCitation[]): ParsedCitation[] {
-  const seen = new Set<string>();
-  const out: ParsedCitation[] = [];
+  const merged = new Map<string, ParsedCitation>();
+  const order: string[] = [];
   for (const item of citations) {
-    const key = `${item.label.toLowerCase()}|${item.page || ""}|${item.line_start ?? ""}|${item.line_end ?? ""}`;
-    if (!item.label || seen.has(key)) continue;
-    seen.add(key);
-    out.push(item);
+    if (!item.label) continue;
+    const key = citationKey(item);
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, { ...item });
+      order.push(key);
+      continue;
+    }
+    merged.set(key, {
+      ...existing,
+      filename: existing.filename || item.filename,
+      ...(existing.page || !item.page ? {} : { page: item.page }),
+      ...(existing.line_start !== undefined || item.line_start === undefined
+        ? {}
+        : { line_start: item.line_start }),
+      ...(existing.line_end !== undefined || item.line_end === undefined
+        ? {}
+        : { line_end: item.line_end }),
+    });
   }
-  return out;
+  const items = order
+    .map((key) => merged.get(key))
+    .filter((item): item is ParsedCitation => Boolean(item));
+  // A bare filename extracted from the answer/section heading must not sit
+  // beside richer chunk metadata for the same document. Prefer payload chunks.
+  const richLabels = new Set(
+    items
+      .filter((item) => hasCitationMetadata(item))
+      .map((item) => item.label.toLowerCase()),
+  );
+  return items.filter(
+    (item) =>
+      hasCitationMetadata(item) || !richLabels.has(item.label.toLowerCase()),
+  );
 }
 
 function uniqueFilenames(names: string[]): string[] {
@@ -191,23 +329,50 @@ function uniqueFilenames(names: string[]): string[] {
   return out;
 }
 
-function parseSourcesSection(section: string): string[] {
-  const filenames: string[] = [];
+function parseSourcesSection(section: string): ParsedCitation[] {
+  const citations: ParsedCitation[] = [];
   for (const line of section.split("\n")) {
     const trimmed = line.replace(/^[-*•]\s*/, "").trim();
     if (!trimmed) continue;
     const name = extractFilenameFromLine(trimmed);
-    if (name) filenames.push(name);
+    if (!name) continue;
+    const parsed = parseCitationString(trimmed);
+    citations.push(parsed ?? { label: name, filename: name });
   }
-  return filenames;
+  return citations;
+}
+
+/**
+ * Heading lines that must be left verbatim. In particular, Arabic article
+ * headings (`المادة`, `الباب`, `الفصل`, ...) often start with keywords that
+ * resemble citation metadata and must never be stripped as citation noise.
+ */
+const PROTECTED_HEADING_RE =
+  /^\s*(?:#{1,6}\s*)?(?:المادة|الباب|الفصل|المبحث|الفرع|القسم|المقدمة|الخاتمة)(?:\s|[:：\-–—]|$)/;
+
+function stripCitationNoiseLine(line: string, protectedHeading: boolean): string {
+  let cleaned = line;
+  if (!protectedHeading) {
+    cleaned = cleaned.replace(SOURCE_TAG_RE, " ");
+    cleaned = cleaned.replace(METADATA_PIPE_RE, " ");
+    cleaned = cleaned.replace(PAGE_SECTION_INLINE_RE, "");
+  }
+  cleaned = cleaned.replace(INLINE_CITATION_RE, "");
+  return cleaned;
 }
 
 export function stripCitationNoise(text: string): string {
-  let cleaned = text.replace(SOURCES_SECTION_RE, "");
-  cleaned = cleaned.replace(SOURCE_TAG_RE, " ");
-  cleaned = cleaned.replace(INLINE_CITATION_RE, "");
-  cleaned = cleaned.replace(METADATA_PIPE_RE, " ");
-  cleaned = cleaned.replace(PAGE_SECTION_INLINE_RE, "");
+  const withoutSection = text.replace(SOURCES_SECTION_RE, "");
+  const isMarkdownHeading = (line: string) => /^\s{0,3}#{1,6}\s/.test(line);
+  let cleaned = withoutSection
+    .split("\n")
+    .map((line) =>
+      stripCitationNoiseLine(
+        line,
+        isMarkdownHeading(line) || PROTECTED_HEADING_RE.test(line),
+      ),
+    )
+    .join("\n");
   // Collapse horizontal whitespace only; keep paragraph breaks (\n\n) intact.
   cleaned = cleaned.replace(/[^\S\n]{2,}/g, " ");
   cleaned = cleaned.replace(/[^\S\n]+\n/g, "\n");
@@ -223,7 +388,7 @@ export function parseAssistantMessage(
 ): ParsedAssistantMessage {
   const text = String(raw || "");
   const sectionMatch = text.match(SOURCES_SECTION_RE);
-  const sectionFilenames = sectionMatch
+  const sectionCitations = sectionMatch
     ? parseSourcesSection(sectionMatch[0])
     : [];
 
@@ -236,16 +401,14 @@ export function parseAssistantMessage(
     .filter(Boolean)
     .map((label) => ({ label }));
 
-  const fromTextSources = extractSourceFilenamesFromText(text).map(
-    (label) => ({ label }),
-  );
+  const fromTextSources = extractSourceCitationsFromText(text);
 
   const fromCitations = citations
     .map((value) => citationFromValue(value))
     .filter((item): item is ParsedCitation => Boolean(item));
 
   const allCitations = uniqueCitations([
-    ...sectionFilenames.map((label) => ({ label })),
+    ...sectionCitations,
     ...fromTextSources,
     ...fromStream,
     ...fromFilenameList,

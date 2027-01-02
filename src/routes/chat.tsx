@@ -84,6 +84,7 @@ import {
 } from "../lib/backgroundUpload";
 import {
   citationFromValue,
+  citationKey,
   parseAssistantMessage,
   stripCitationNoise,
   extractSourceFilenamesFromText,
@@ -624,13 +625,11 @@ function ChatPage() {
     for (const item of rawCitations) {
       const parsed = citationFromValue(item);
       if (parsed) {
-        seen.add(
-          `${parsed.label.toLowerCase()}|${parsed.page || ""}|${parsed.line_start ?? ""}|${parsed.line_end ?? ""}`,
-        );
+        seen.add(citationKey(parsed));
       }
     }
     for (const item of parsedCitations) {
-      const key = `${item.label.toLowerCase()}|${item.page || ""}|${item.line_start ?? ""}|${item.line_end ?? ""}`;
+      const key = citationKey(item);
       if (!item.label || seen.has(key)) continue;
       seen.add(key);
       out.push({

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -71,14 +71,24 @@ function injectBreaksBeforeSectionHeaders(text: string): string {
   return out.join("\n");
 }
 
+/** Arabic article/heading lines must be left intact by inline-list splitting. */
+const ARABIC_ARTICLE_HEADING_RE =
+  /^\s*(?:#{1,6}\s*)?(?:المادة|الباب|الفصل|المبحث|الفرع|القسم|المقدمة|الخاتمة)(?:\s|[:：\-–—]|$)/;
+
 /**
  * Push inline list markers onto their own line (e.g. "...suivant : 1. Item").
  */
 function injectBreaksBeforeInlineListMarkers(text: string): string {
-  return text.replace(
-    /([^\n])\s*(?=\b\d+\.\s+|\s*[*\-+•]\s+)/g,
-    "$1\n",
-  );
+  return text
+    .split("\n")
+    .map((line) => {
+      if (ARABIC_ARTICLE_HEADING_RE.test(line)) return line;
+      return line.replace(
+        /([^\n])\s*(?=\b\d+\.\s+|\s*[*\-+•]\s+)/g,
+        "$1\n",
+      );
+    })
+    .join("\n");
 }
 
 /** Remove markdown bold asterisks for a clean plain-text layout. */
@@ -318,6 +328,11 @@ export function AssistantMessage({
       ? display.citations
       : display.sources.map((label) => ({ label }));
   const showSources = badges.length > 0 && !isStreaming;
+  const [activeCitationIndex, setActiveCitationIndex] = useState(0);
+  const activeIndex =
+    badges.length > 0
+      ? Math.min(Math.max(0, activeCitationIndex), badges.length - 1)
+      : 0;
 
   const formattedMarkdown = useMemo(() => {
     const raw = answerText.replace(/\r\n/g, "\n").trim();
@@ -384,13 +399,22 @@ export function AssistantMessage({
                       ? `Line ${lineEnd}`
                       : null;
               const titleParts = [pageLabel, lineLabel].filter(Boolean);
+              const isActive = index === activeIndex;
               return (
               <li
                 key={`${badge.label}|${badge.page ?? ""}|${badge.line_start ?? ""}|${badge.line_end ?? ""}|${index}`}
                 className="min-w-0 max-w-full"
               >
-                <span
-                  className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[#00E699]/15 bg-[#02140F]/70 px-2.5 py-1 text-[11px] font-medium text-[#A3B8B0] backdrop-blur-sm"
+                <button
+                  type="button"
+                  aria-pressed={isActive}
+                  data-active={isActive ? "true" : "false"}
+                  onClick={() => setActiveCitationIndex(index)}
+                  className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium backdrop-blur-sm transition-colors ${
+                    isActive
+                      ? "border-[#00E699]/60 bg-[#00E699]/10 text-white"
+                      : "border-[#00E699]/15 bg-[#02140F]/70 text-[#A3B8B0] hover:border-[#00E699]/35"
+                  }`}
                   title={
                     titleParts.length
                       ? `${fullName} — ${titleParts.join(" · ")}`
@@ -418,7 +442,7 @@ export function AssistantMessage({
                       {lineLabel}
                     </span>
                   ) : null}
-                </span>
+                </button>
               </li>
               );
             })}
