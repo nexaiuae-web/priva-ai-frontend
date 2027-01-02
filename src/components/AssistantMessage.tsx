@@ -13,7 +13,12 @@ import type {
   ParsedAssistantMessage,
   ParsedCitation,
 } from "../lib/chatCitations";
-import { formatPageLabel, parseAssistantMessage } from "../lib/chatCitations";
+import {
+  citationKey,
+  formatPageLabel,
+  parseAssistantMessage,
+  stripInlinePageMarkers,
+} from "../lib/chatCitations";
 
 interface AssistantMessageProps {
   content: string;
@@ -318,15 +323,26 @@ export function AssistantMessage({
   isStreaming = false,
 }: AssistantMessageProps) {
   const display = parsed ?? parseAssistantMessage(content, [], [], citations);
+  const hasStructuredCitations = display.citations.length > 0;
 
-  const answerText = display.answer;
+  const answerText = hasStructuredCitations
+    ? stripInlinePageMarkers(display.answer)
+    : display.answer;
   const textDir = getResponseTextDirection(answerText);
   const responseLocale = detectLocaleFromText(answerText);
   const sourcesLabel = processCopy[responseLocale].sources;
-  const badges: ParsedCitation[] =
+  const rawBadges: ParsedCitation[] =
     display.citations.length > 0
       ? display.citations
       : display.sources.map((label) => ({ label }));
+  const seenBadges = new Set<string>();
+  const badges: ParsedCitation[] = rawBadges.filter((badge) => {
+    if (!badge.label) return false;
+    const key = citationKey(badge);
+    if (seenBadges.has(key)) return false;
+    seenBadges.add(key);
+    return true;
+  });
   const showSources = badges.length > 0 && !isStreaming;
   const [activeCitationIndex, setActiveCitationIndex] = useState(0);
   const activeIndex =

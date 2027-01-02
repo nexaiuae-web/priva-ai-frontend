@@ -620,13 +620,16 @@ function ChatPage() {
     rawCitations: unknown[],
     parsedCitations: ParsedCitation[],
   ): unknown[] => {
-    const out: unknown[] = [...rawCitations];
+    const out: unknown[] = [];
     const seen = new Set<string>();
     for (const item of rawCitations) {
       const parsed = citationFromValue(item);
       if (parsed) {
-        seen.add(citationKey(parsed));
+        const key = citationKey(parsed);
+        if (seen.has(key)) continue;
+        seen.add(key);
       }
+      out.push(item);
     }
     for (const item of parsedCitations) {
       const key = citationKey(item);

@@ -23,8 +23,16 @@ export interface ParsedAssistantMessage {
 }
 
 const INLINE_CITATION_RE = /\[(?:Source|قطعة)\s*\d+\]/gi;
+const DIGIT_CLASS = "0-9\u0660-\u0669";
+const INLINE_LINE_FRAGMENT = `(?:lines?|line|الأسطر|الاسطر|أسطر|السطر|سطر)\\s*(?:من\\s*)?[${DIGIT_CLASS}]+(?:\\s*(?:[-–—]|to|إلى|الى)\\s*[${DIGIT_CLASS}]+)?`;
+const INLINE_PAGE_FRAGMENT = `(?:pages?|page|p\\.|صفحات?|صفحة|صفحة|الصفحة)\\s*[:#]?\\s*[${DIGIT_CLASS}]+`;
+const INLINE_PAGE_MARKER_RE = new RegExp(
+  `\\[\\s*(?:${INLINE_PAGE_FRAGMENT}(?:\\s*[,;،|]\\s*${INLINE_LINE_FRAGMENT})?|${INLINE_LINE_FRAGMENT})\\s*\\]`,
+  "gi",
+);
 const SOURCES_SECTION_RE = /\n##\s*(?:Sources|المصادر)\s*[\s\S]*$/i;
 const SOURCE_TAG_RE = /Source:\s*([^\n]+)/gi;
+const DOCUMENT_TAG_RE = /Document:\s*([^\n]+)/gi;
 const METADATA_PIPE_RE =
   /\|\s*(?:file:\s*[^\n|]+|page\/section:\s*[^\n|]+|section\s+\d+[^|\n]*|chunk\s+\d+[^|\n]*)\s*/gi;
 const PAGE_SECTION_INLINE_RE =
@@ -64,9 +72,12 @@ function extractFilenameFromLine(line: string): string | null {
 const SOURCE_LINE_METADATA_RE =
   /\||\b(?:page(?:\/section)?|section|chunk|line_start|line_end|lines?)\s*[:=#]?\s*\d/i;
 
-function extractSourceCitationsFromText(text: string): ParsedCitation[] {
+function extractTaggedCitationsFromText(
+  text: string,
+  tagRe: RegExp,
+): ParsedCitation[] {
   const out: ParsedCitation[] = [];
-  for (const match of text.matchAll(/Source:\s*([^\n]+)/gi)) {
+  for (const match of text.matchAll(tagRe)) {
     const chunk = (match[1] ?? "").trim();
     if (!chunk) continue;
     if (SOURCE_LINE_METADATA_RE.test(chunk)) {
@@ -82,8 +93,24 @@ function extractSourceCitationsFromText(text: string): ParsedCitation[] {
   return out;
 }
 
+function extractSourceCitationsFromText(text: string): ParsedCitation[] {
+  return extractTaggedCitationsFromText(text, /Source:\s*([^\n]+)/gi);
+}
+
+function extractDocumentCitationsFromText(text: string): ParsedCitation[] {
+  return extractTaggedCitationsFromText(text, /Document:\s*([^\n]+)/gi);
+}
+
 export function extractSourceFilenamesFromText(text: string): string[] {
   return extractSourceCitationsFromText(text).map((item) => item.label);
+}
+
+/** Remove residual `[Page X, Lines Y-Z]` / `[صفحة X، الأسطر Y-Z]` markers only. */
+export function stripInlinePageMarkers(text: string): string {
+  return text
+    .replace(INLINE_PAGE_MARKER_RE, "")
+    .replace(/[^\S\n]{2,}/g, " ")
+    .replace(/[^\S\n]+\n/g, "\n");
 }
 
 function extractDisplayFilename(line: string): string | null {
@@ -305,16 +332,35 @@ function uniqueCitations(citations: ParsedCitation[]): ParsedCitation[] {
     .map((key) => merged.get(key))
     .filter((item): item is ParsedCitation => Boolean(item));
   // A bare filename extracted from the answer/section heading must not sit
-  // beside richer chunk metadata for the same document. Prefer payload chunks.
-  const richLabels = new Set(
-    items
-      .filter((item) => hasCitationMetadata(item))
-      .map((item) => item.label.toLowerCase()),
-  );
-  return items.filter(
-    (item) =>
-      hasCitationMetadata(item) || !richLabels.has(item.label.toLowerCase()),
-  );
+  // beside richer chunk metadata for the same document. Prefer payload chunks,
+  // placing them at the first occurrence of the document so chip order stays
+  // stable while every distinct chunk is kept.
+  const richByLabel = new Map<string, ParsedCitation[]>();
+  for (const item of items) {
+    if (!hasCitationMetadata(item)) continue;
+    const labelKey = item.label.toLowerCase();
+    const existing = richByLabel.get(labelKey);
+    if (existing) existing.push(item);
+    else richByLabel.set(labelKey, [item]);
+  }
+  const out: ParsedCitation[] = [];
+  const emittedRichLabels = new Set<string>();
+  const seenBareLabels = new Set<string>();
+  for (const item of items) {
+    const labelKey = item.label.toLowerCase();
+    const rich = richByLabel.get(labelKey);
+    if (rich) {
+      if (!emittedRichLabels.has(labelKey)) {
+        emittedRichLabels.add(labelKey);
+        out.push(...rich);
+      }
+      continue;
+    }
+    if (seenBareLabels.has(labelKey)) continue;
+    seenBareLabels.add(labelKey);
+    out.push(item);
+  }
+  return out;
 }
 
 function uniqueFilenames(names: string[]): string[] {
@@ -349,8 +395,18 @@ function parseSourcesSection(section: string): ParsedCitation[] {
  */
 const PROTECTED_HEADING_RE =
   /^\s*(?:#{1,6}\s*)?(?:المادة|الباب|الفصل|المبحث|الفرع|القسم|المقدمة|الخاتمة)(?:\s|[:：\-–—]|$)/;
+const DOCUMENT_HEADER_RE = /^\s*(?:#{1,6}\s*)?Document\s*:/i;
 
-function stripCitationNoiseLine(line: string, protectedHeading: boolean): string {
+export interface StripCitationNoiseOptions {
+  /** Strip bracketed page/line markers only when structured chips exist. */
+  stripInlinePageMarkers?: boolean;
+}
+
+function stripCitationNoiseLine(
+  line: string,
+  protectedHeading: boolean,
+  options: StripCitationNoiseOptions,
+): string {
   let cleaned = line;
   if (!protectedHeading) {
     cleaned = cleaned.replace(SOURCE_TAG_RE, " ");
@@ -358,10 +414,16 @@ function stripCitationNoiseLine(line: string, protectedHeading: boolean): string
     cleaned = cleaned.replace(PAGE_SECTION_INLINE_RE, "");
   }
   cleaned = cleaned.replace(INLINE_CITATION_RE, "");
+  if (options.stripInlinePageMarkers) {
+    cleaned = cleaned.replace(INLINE_PAGE_MARKER_RE, "");
+  }
   return cleaned;
 }
 
-export function stripCitationNoise(text: string): string {
+export function stripCitationNoise(
+  text: string,
+  options: StripCitationNoiseOptions = {},
+): string {
   const withoutSection = text.replace(SOURCES_SECTION_RE, "");
   const isMarkdownHeading = (line: string) => /^\s{0,3}#{1,6}\s/.test(line);
   let cleaned = withoutSection
@@ -369,7 +431,10 @@ export function stripCitationNoise(text: string): string {
     .map((line) =>
       stripCitationNoiseLine(
         line,
-        isMarkdownHeading(line) || PROTECTED_HEADING_RE.test(line),
+        isMarkdownHeading(line) ||
+          PROTECTED_HEADING_RE.test(line) ||
+          DOCUMENT_HEADER_RE.test(line),
+        options,
       ),
     )
     .join("\n");
@@ -401,7 +466,10 @@ export function parseAssistantMessage(
     .filter(Boolean)
     .map((label) => ({ label }));
 
-  const fromTextSources = extractSourceCitationsFromText(text);
+  const fromTextSources = [
+    ...extractSourceCitationsFromText(text),
+    ...extractDocumentCitationsFromText(text),
+  ];
 
   const fromCitations = citations
     .map((value) => citationFromValue(value))
@@ -417,6 +485,7 @@ export function parseAssistantMessage(
 
   const answer = stripCitationNoise(
     sectionMatch ? text.replace(SOURCES_SECTION_RE, "") : text,
+    { stripInlinePageMarkers: allCitations.length > 0 },
   );
 
   return {
